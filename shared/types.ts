@@ -111,3 +111,41 @@ export type SyncMessage =
   | { type: 'CMD_SET_AUDIO_MODE'; senderId: string; mode: DedicatedAudioMode }
   | { type: 'CMD_TOGGLE_FULLSCREEN'; senderId: string }
   | { type: 'CMD_TRACK_ENDED'; senderId: string };
+
+export interface RemoteSessionCredentials {
+  sessionId: string;
+  hostToken: string;
+  guestToken: string;
+  createdAt: number;
+  expiresAt: number;
+}
+
+export interface RemoteSessionStatus {
+  active: boolean;
+  sessionId: string;
+  nowPlayingTitle?: string;
+  nowPlayingArtist?: string;
+  queueLength?: number;
+  updatedAt: number;
+}
+
+export interface RemoteQueueRequestItem {
+  seq: number;
+  requestId: string;
+  track: Track;
+  addedBy?: string;
+  addedAt: number;
+}
+
+export interface RemoteInboxResponse {
+  active: boolean;
+  requests: RemoteQueueRequestItem[];
+  totalAdded: number;
+}
+
+export interface RemoteEnqueueResponse {
+  ok: true;
+  seq: number;
+  requestId: string;
+  duplicate?: boolean;
+}

@@ -6,6 +6,7 @@ import type {
   DedicatedAudioMode,
   MediaViewMode,
   QueueItem,
+  RemoteSessionCredentials,
   RepeatMode,
   SavedQueue,
 } from '../../shared/types.js';
@@ -17,6 +18,7 @@ const STORAGE_KEYS = {
   settings: 'musique.settings.v2',
   recentSearches: 'musique.recentSearches.v1',
   crossfadeDefaultMigration: 'musique.crossfadeDefaultOn.v1',
+  remoteSession: 'musique.remoteSession.v1',
 } as const;
 
 export interface PersistedSettings {
@@ -229,5 +231,42 @@ export function parseImportedQueueJson(raw: string): {
     };
   } catch {
     return null;
+  }
+}
+
+export interface PersistedRemoteSession {
+  credentials: RemoteSessionCredentials;
+  lastSeq: number;
+}
+
+export function loadRemoteSession(): PersistedRemoteSession | null {
+  const parsed = safeParse<PersistedRemoteSession | null>(
+    localStorage.getItem(STORAGE_KEYS.remoteSession),
+    null
+  );
+  if (
+    !parsed ||
+    !parsed.credentials?.sessionId ||
+    !parsed.credentials?.hostToken ||
+    !parsed.credentials?.guestToken ||
+    Date.now() > parsed.credentials.expiresAt
+  ) {
+    return null;
+  }
+  return {
+    credentials: parsed.credentials,
+    lastSeq: typeof parsed.lastSeq === 'number' ? parsed.lastSeq : 0,
+  };
+}
+
+export function saveRemoteSession(session: PersistedRemoteSession | null): void {
+  try {
+    if (session) {
+      localStorage.setItem(STORAGE_KEYS.remoteSession, JSON.stringify(session));
+    } else {
+      localStorage.removeItem(STORAGE_KEYS.remoteSession);
+    }
+  } catch {
+    // Ignore storage quota errors
   }
 }

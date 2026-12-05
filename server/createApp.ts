@@ -1,6 +1,32 @@
 import cors from 'cors';
-import express from 'express';
+import express, { type Response } from 'express';
+import os from 'node:os';
+import { metric } from '@vercel/functions';
+import { RemoteSessionError, remoteSessionService } from './remoteSessionService.js';
 import { youtubeService } from './youtubeService.js';
+
+function getLocalLanHost(): string | undefined {
+  if (process.env.VERCEL) return undefined;
+  const nets = os.networkInterfaces();
+  for (const list of Object.values(nets)) {
+    if (!list) continue;
+    for (const addr of list) {
+      if (addr.family === 'IPv4' && !addr.internal) {
+        return addr.address;
+      }
+    }
+  }
+  return undefined;
+}
+
+function sendRemoteError(res: Response, err: unknown, fallback: string) {
+  if (err instanceof RemoteSessionError) {
+    res.status(err.statusCode).json({ error: err.message });
+    return;
+  }
+  const message = err instanceof Error ? err.message : fallback;
+  res.status(500).json({ error: message });
+}
 
 export function createApp() {
   const app = express();
@@ -15,7 +41,7 @@ export function createApp() {
   app.get('/api/config', (_req, res) => {
     const googleClientId =
       process.env.GOOGLE_CLIENT_ID || process.env.VITE_GOOGLE_CLIENT_ID || '';
-    res.json({ googleClientId });
+    res.json({ googleClientId, lanHost: getLocalLanHost() });
   });
 
   app.get('/api/search', async (req, res) => {
@@ -29,8 +55,10 @@ export function createApp() {
 
     try {
       const data = await youtubeService.search(q, mode);
+      metric('youtube.search', 1, { mode, outcome: 'success' });
       res.json(data);
     } catch (err) {
+      metric('youtube.search', 1, { mode, outcome: 'error' });
       const message = err instanceof Error ? err.message : 'Search failed';
       res.status(500).json({ error: message });
     }
@@ -47,8 +75,10 @@ export function createApp() {
 
     try {
       const data = await youtubeService.searchPlaylists(q, mode);
+      metric('youtube.playlist_search', 1, { mode, outcome: 'success' });
       res.json(data);
     } catch (err) {
+      metric('youtube.playlist_search', 1, { mode, outcome: 'error' });
       const message = err instanceof Error ? err.message : 'Playlist search failed';
       res.status(500).json({ error: message });
     }
@@ -98,6 +128,88 @@ export function createApp() {
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Batch resolve failed';
       res.status(500).json({ error: message });
+    }
+  });
+
+  // --- Link Phone (strict append-only guest queue) ---
+
+  app.post('/api/remote/sessions', async (_req, res) => {
+    try {
+      const session = await remoteSessionService.createSession();
+      res.status(201).json(session);
+    } catch (err) {
+      sendRemoteError(res, err, 'Failed to create phone link session');
+    }
+  });
+
+  app.post('/api/remote/sessions/:sessionId/heartbeat', async (req, res) => {
+    const hostToken = typeof req.body?.hostToken === 'string' ? req.body.hostToken : '';
+    try {
+      const status = await remoteSessionService.updateHeartbeat(
+        req.params.sessionId,
+        hostToken,
+        {
+          nowPlayingTitle: req.body?.nowPlayingTitle,
+          nowPlayingArtist: req.body?.nowPlayingArtist,
+          queueLength: req.body?.queueLength,
+        }
+      );
+      res.json(status);
+    } catch (err) {
+      sendRemoteError(res, err, 'Heartbeat update failed');
+    }
+  });
+
+  app.post('/api/remote/sessions/:sessionId/revoke', async (req, res) => {
+    const hostToken = typeof req.body?.hostToken === 'string' ? req.body.hostToken : '';
+    try {
+      await remoteSessionService.revokeSession(req.params.sessionId, hostToken);
+      res.json({ ok: true });
+    } catch (err) {
+      sendRemoteError(res, err, 'Failed to close phone link session');
+    }
+  });
+
+  app.get('/api/remote/sessions/:sessionId/inbox', async (req, res) => {
+    const hostToken = typeof req.query.hostToken === 'string' ? req.query.hostToken : '';
+    const afterSeq = Number(req.query.afterSeq || 0);
+    try {
+      const inbox = await remoteSessionService.getInbox(
+        req.params.sessionId,
+        hostToken,
+        Number.isFinite(afterSeq) ? afterSeq : 0
+      );
+      res.json(inbox);
+    } catch (err) {
+      sendRemoteError(res, err, 'Failed to read phone inbox');
+    }
+  });
+
+  app.get('/api/remote/sessions/:sessionId/status', async (req, res) => {
+    const guestToken = typeof req.query.key === 'string' ? req.query.key : '';
+    try {
+      const status = await remoteSessionService.getGuestStatus(
+        req.params.sessionId,
+        guestToken
+      );
+      res.json(status);
+    } catch (err) {
+      sendRemoteError(res, err, 'Failed to read room status');
+    }
+  });
+
+  app.post('/api/remote/sessions/:sessionId/queue', async (req, res) => {
+    const guestToken = typeof req.body?.guestToken === 'string' ? req.body.guestToken : '';
+    try {
+      const result = await remoteSessionService.enqueueFromGuest(req.params.sessionId, {
+        guestToken,
+        requestId: req.body?.requestId,
+        addedBy: req.body?.addedBy,
+        track: req.body?.track,
+      });
+      res.status(result.duplicate ? 200 : 201).json(result);
+    } catch (err) {
+      sendRemoteError(res, err, 'Failed to add song to queue');
     }
   });
 

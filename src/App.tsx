@@ -7,6 +7,7 @@ import {
   Minimize2,
   Music,
   Search,
+  Smartphone,
 } from 'lucide-react';
 import {
   shouldCrossfadeOnTrigger,
@@ -29,6 +30,8 @@ import type {
   GoogleUserProfile,
   MediaViewMode,
   QueueItem,
+  RemoteQueueRequestItem,
+  RemoteSessionCredentials,
   RepeatMode,
   SavedQueue,
   SyncPlaybackSnapshot,
@@ -41,11 +44,19 @@ import {
   type PreloadStatus,
 } from './components/DualDeckPlayer.js';
 import { GoogleAuthModal } from './components/GoogleAuthModal.js';
+import { LinkPhoneModal } from './components/LinkPhoneModal.js';
 import { QueuePane } from './components/QueuePane.js';
 import { SearchPane } from './components/SearchPane.js';
 import { StagePane } from './components/StagePane.js';
 import {
-  fetchRuntimeGoogleClientId,
+  ApiRequestError,
+  createRemoteSession,
+  fetchRemoteInbox,
+  fetchRuntimeConfig,
+  revokeRemoteSession,
+  sendRemoteHeartbeat,
+} from './utils/api.js';
+import {
   loadConfiguredClientId,
   loadSavedGoogleUser,
   signOutGoogle,
@@ -53,10 +64,12 @@ import {
 import {
   loadActiveQueue,
   loadRecentSearches,
+  loadRemoteSession,
   loadSavedQueues,
   loadSettings,
   saveActiveQueue,
   saveRecentSearches,
+  saveRemoteSession,
   saveSavedQueues,
   saveSettings,
 } from './utils/storage.js';
@@ -84,7 +97,20 @@ export function App() {
   const [googleClientId, setGoogleClientId] = useState<string>(() =>
     loadConfiguredClientId()
   );
+  const [lanHost, setLanHost] = useState<string | undefined>(undefined);
   const [showAuthModal, setShowAuthModal] = useState<boolean>(false);
+
+  // Append-only phone guest linking session
+  const initialRemote = useMemo(() => loadRemoteSession(), []);
+  const [remoteSession, setRemoteSession] = useState<RemoteSessionCredentials | null>(
+    initialRemote?.credentials ?? null
+  );
+  const [showLinkPhoneModal, setShowLinkPhoneModal] = useState<boolean>(false);
+  const [remoteLoading, setRemoteLoading] = useState<boolean>(false);
+  const [remoteError, setRemoteError] = useState<string | null>(null);
+  const [remoteAddedHistory, setRemoteAddedHistory] = useState<RemoteQueueRequestItem[]>([]);
+  const remoteLastSeqRef = useRef<number>(initialRemote?.lastSeq ?? 0);
+  const seenRemoteRequestIdsRef = useRef<Set<string>>(new Set());
 
   const accountScope = googleUser ? `user:${googleUser.sub}` : 'guest';
   const [queueState, setQueueState] = useState<QueueState>(() =>
@@ -240,10 +266,15 @@ export function App() {
     isCrossfading,
   };
 
-  // Fetch runtime Google Client ID from /api/config (for Vercel runtime env vars)
+  // Fetch runtime Google Client ID & optional local LAN IP from /api/config
   useEffect(() => {
-    void fetchRuntimeGoogleClientId().then((id) => {
-      if (id) setGoogleClientId(id);
+    void fetchRuntimeConfig().then((cfg) => {
+      if (cfg.googleClientId) {
+        setGoogleClientId((prev) => prev || cfg.googleClientId || '');
+      }
+      if (cfg.lanHost) {
+        setLanHost(cfg.lanHost);
+      }
     });
   }, []);
 
@@ -1069,6 +1100,160 @@ export function App() {
     });
   }, [showToast]);
 
+  // --- Link Phone (Append-Only QR Guest Queue) ---
+
+  const handleCreateRemoteSession = useCallback(async () => {
+    setRemoteLoading(true);
+    setRemoteError(null);
+    try {
+      if (remoteSession) {
+        await revokeRemoteSession(
+          remoteSession.sessionId,
+          remoteSession.hostToken
+        ).catch(() => {});
+      }
+      const next = await createRemoteSession();
+      remoteLastSeqRef.current = 0;
+      seenRemoteRequestIdsRef.current.clear();
+      setRemoteAddedHistory([]);
+      setRemoteSession(next);
+      saveRemoteSession({ credentials: next, lastSeq: 0 });
+      void sendRemoteHeartbeat(next.sessionId, next.hostToken, {
+        nowPlayingTitle: latestStateRef.current.currentTrack?.title,
+        nowPlayingArtist: latestStateRef.current.currentTrack?.artist,
+        queueLength: latestStateRef.current.queueState.items.length,
+      }).catch(() => {});
+    } catch (err) {
+      setRemoteError(
+        err instanceof Error ? err.message : 'Could not create QR phone session'
+      );
+    } finally {
+      setRemoteLoading(false);
+    }
+  }, [remoteSession]);
+
+  const handleStopRemoteSession = useCallback(async () => {
+    const active = remoteSession;
+    setRemoteSession(null);
+    saveRemoteSession(null);
+    setShowLinkPhoneModal(false);
+    if (active) {
+      await revokeRemoteSession(active.sessionId, active.hostToken).catch(() => {});
+    }
+    showToast('Disconnected linked phones');
+  }, [remoteSession, showToast]);
+
+  const handleOpenLinkPhoneModal = useCallback(() => {
+    setShowLinkPhoneModal(true);
+    setRemoteError(null);
+    if (!remoteSession) {
+      void handleCreateRemoteSession();
+      return;
+    }
+    // Verify existing session is still active on server; rotate transparently if expired
+    void sendRemoteHeartbeat(remoteSession.sessionId, remoteSession.hostToken, {
+      nowPlayingTitle: latestStateRef.current.currentTrack?.title,
+      nowPlayingArtist: latestStateRef.current.currentTrack?.artist,
+      queueLength: latestStateRef.current.queueState.items.length,
+    }).catch((err) => {
+      if (err instanceof ApiRequestError && (err.status === 404 || err.status === 410)) {
+        void handleCreateRemoteSession();
+      }
+    });
+  }, [remoteSession, handleCreateRemoteSession]);
+
+  // Poll incoming append-only track additions from linked phones
+  useEffect(() => {
+    if (!remoteSession) return;
+
+    let cancelled = false;
+    const pollInbox = async () => {
+      try {
+        const res = await fetchRemoteInbox(
+          remoteSession.sessionId,
+          remoteSession.hostToken,
+          remoteLastSeqRef.current
+        );
+        if (cancelled) return;
+
+        if (!res.active) {
+          setRemoteSession(null);
+          saveRemoteSession(null);
+          return;
+        }
+
+        const fresh = res.requests.filter(
+          (item) => !seenRemoteRequestIdsRef.current.has(item.requestId)
+        );
+        if (fresh.length === 0) return;
+
+        let maxSeq = remoteLastSeqRef.current;
+        for (const item of fresh) {
+          seenRemoteRequestIdsRef.current.add(item.requestId);
+          if (item.seq > maxSeq) maxSeq = item.seq;
+        }
+        remoteLastSeqRef.current = maxSeq;
+        saveRemoteSession({ credentials: remoteSession, lastSeq: maxSeq });
+
+        const tracksToAppend = fresh.map((item) => item.track);
+        setQueueEnded(false);
+        setQueueState((prev) => {
+          const wasEmpty = prev.items.length === 0;
+          const next = appendTracks(prev, tracksToAppend);
+          if (wasEmpty) {
+            resumeTimeRef.current = 0;
+            setTransitionInfo((t) => ({ trigger: 'instant', nonce: t.nonce + 1 }));
+            setIsPlaying(true);
+          }
+          return next;
+        });
+
+        setRemoteAddedHistory((prev) => [...[...fresh].reverse(), ...prev].slice(0, 50));
+
+        const first = fresh[0];
+        const senderLabel = first.addedBy || 'Phone';
+        showToast(
+          fresh.length === 1
+            ? `${senderLabel} added "${first.track.title}" to queue`
+            : `Added ${fresh.length} songs from linked phone`
+        );
+      } catch (err) {
+        if (cancelled) return;
+        if (err instanceof ApiRequestError && (err.status === 403 || err.status === 404 || err.status === 410)) {
+          setRemoteSession(null);
+          saveRemoteSession(null);
+        }
+      }
+    };
+
+    void pollInbox();
+    const timer = window.setInterval(() => void pollInbox(), 2200);
+    const onFocus = () => void pollInbox();
+    window.addEventListener('focus', onFocus);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [remoteSession, showToast]);
+
+  // Keep linked phones updated with read-only Now Playing info
+  useEffect(() => {
+    if (!remoteSession) return;
+    void sendRemoteHeartbeat(remoteSession.sessionId, remoteSession.hostToken, {
+      nowPlayingTitle: currentTrack?.title,
+      nowPlayingArtist: currentTrack?.artist,
+      queueLength: queueState.items.length,
+    }).catch(() => {});
+  }, [
+    remoteSession,
+    currentTrack?.queueItemId,
+    currentTrack?.title,
+    currentTrack?.artist,
+    queueState.items.length,
+  ]);
+
   // Keyboard shortcuts outside text inputs
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1379,6 +1564,28 @@ export function App() {
               </button>
             )}
           </div>
+
+          <button
+            type="button"
+            onClick={handleOpenLinkPhoneModal}
+            title="Link a phone via QR code (search & add to queue only)"
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition cursor-pointer ${
+              remoteSession
+                ? 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/35 text-emerald-200'
+                : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/15 text-zinc-200'
+            }`}
+          >
+            {remoteSession && (
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+            )}
+            <Smartphone className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden sm:inline">Link Phone</span>
+            {remoteAddedHistory.length > 0 && (
+              <span className="rounded-full bg-emerald-500/25 px-1.5 py-0.2 text-[10px] tabular-nums text-emerald-100">
+                {remoteAddedHistory.length}
+              </span>
+            )}
+          </button>
 
           <button
             type="button"
@@ -1775,6 +1982,19 @@ export function App() {
         }}
         onToggleSessionPaused={handleToggleCrossfadeSessionPaused}
         onClose={() => setShowCrossfadeModal(false)}
+      />
+
+      {/* Link Phone QR Modal (Append-only guest queue) */}
+      <LinkPhoneModal
+        open={showLinkPhoneModal}
+        loading={remoteLoading}
+        error={remoteError}
+        session={remoteSession}
+        lanHost={lanHost}
+        addedHistory={remoteAddedHistory}
+        onClose={() => setShowLinkPhoneModal(false)}
+        onStartOrRotateSession={() => void handleCreateRemoteSession()}
+        onStopSession={() => void handleStopRemoteSession()}
       />
 
       {/* Google Sign-In & YouTube Library Modal */}

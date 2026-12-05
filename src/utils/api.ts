@@ -1,10 +1,42 @@
 import { getVideoThumbnailUrls, parseYouTubeInput } from '../../shared/url.js';
 import type {
   PlaylistSearchResponse,
+  RemoteEnqueueResponse,
+  RemoteInboxResponse,
+  RemoteSessionCredentials,
+  RemoteSessionStatus,
   ResolveResponse,
   SearchResponse,
   Track,
 } from '../../shared/types.js';
+
+export class ApiRequestError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number
+  ) {
+    super(message);
+    this.name = 'ApiRequestError';
+  }
+}
+
+async function readErrorJson(res: Response, fallback: string): Promise<ApiRequestError> {
+  const err = (await res.json().catch(() => ({}))) as { error?: string };
+  return new ApiRequestError(err.error || fallback, res.status);
+}
+
+export async function fetchRuntimeConfig(): Promise<{
+  googleClientId?: string;
+  lanHost?: string;
+}> {
+  try {
+    const res = await fetch('/api/config');
+    if (!res.ok) return {};
+    return (await res.json()) as { googleClientId?: string; lanHost?: string };
+  } catch {
+    return {};
+  }
+}
 
 export async function searchTracks(
   query: string,
@@ -108,8 +140,101 @@ export async function resolveBatchLines(lines: string[]): Promise<ResolveRespons
     body: JSON.stringify({ lines }),
   });
   if (!res.ok) {
-    const err = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(err.error || 'Batch resolve failed');
+    throw await readErrorJson(res, 'Batch resolve failed');
   }
   return (await res.json()) as ResolveResponse;
+}
+
+export async function createRemoteSession(): Promise<RemoteSessionCredentials> {
+  const res = await fetch('/api/remote/sessions', { method: 'POST' });
+  if (!res.ok) {
+    throw await readErrorJson(res, 'Could not start phone link session');
+  }
+  return (await res.json()) as RemoteSessionCredentials;
+}
+
+export async function sendRemoteHeartbeat(
+  sessionId: string,
+  hostToken: string,
+  info: {
+    nowPlayingTitle?: string;
+    nowPlayingArtist?: string;
+    queueLength?: number;
+  }
+): Promise<RemoteSessionStatus> {
+  const res = await fetch(`/api/remote/sessions/${encodeURIComponent(sessionId)}/heartbeat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ hostToken, ...info }),
+  });
+  if (!res.ok) {
+    throw await readErrorJson(res, 'Failed to sync phone link status');
+  }
+  return (await res.json()) as RemoteSessionStatus;
+}
+
+export async function revokeRemoteSession(
+  sessionId: string,
+  hostToken: string
+): Promise<void> {
+  const res = await fetch(`/api/remote/sessions/${encodeURIComponent(sessionId)}/revoke`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ hostToken }),
+  });
+  if (!res.ok && res.status !== 404 && res.status !== 410) {
+    throw await readErrorJson(res, 'Failed to close phone link session');
+  }
+}
+
+export async function fetchRemoteInbox(
+  sessionId: string,
+  hostToken: string,
+  afterSeq: number
+): Promise<RemoteInboxResponse> {
+  const qs = new URLSearchParams({
+    hostToken,
+    afterSeq: String(afterSeq),
+  });
+  const res = await fetch(
+    `/api/remote/sessions/${encodeURIComponent(sessionId)}/inbox?${qs.toString()}`
+  );
+  if (!res.ok) {
+    throw await readErrorJson(res, 'Failed to poll phone inbox');
+  }
+  return (await res.json()) as RemoteInboxResponse;
+}
+
+export async function fetchRemoteGuestStatus(
+  sessionId: string,
+  guestToken: string
+): Promise<RemoteSessionStatus> {
+  const qs = new URLSearchParams({ key: guestToken });
+  const res = await fetch(
+    `/api/remote/sessions/${encodeURIComponent(sessionId)}/status?${qs.toString()}`
+  );
+  if (!res.ok) {
+    throw await readErrorJson(res, 'Phone link session unavailable');
+  }
+  return (await res.json()) as RemoteSessionStatus;
+}
+
+export async function enqueueRemoteTrack(
+  sessionId: string,
+  params: {
+    guestToken: string;
+    requestId: string;
+    addedBy?: string;
+    track: Track;
+  }
+): Promise<RemoteEnqueueResponse> {
+  const res = await fetch(`/api/remote/sessions/${encodeURIComponent(sessionId)}/queue`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  if (!res.ok) {
+    throw await readErrorJson(res, 'Failed to add track to queue');
+  }
+  return (await res.json()) as RemoteEnqueueResponse;
 }
