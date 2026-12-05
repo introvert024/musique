@@ -344,6 +344,28 @@ export function CrossfadeModal({
             />
           </div>
 
+          {/* Preload / Pre-Buffer Next Track */}
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <div className="text-sm font-medium text-white">
+                Preload next track chunks
+              </div>
+              <p className="text-xs text-zinc-400 mt-0.5">
+                Pre-buffers the next track in your queue on the standby deck for stutter-free skips and crossfades
+              </p>
+            </div>
+            <ToggleSwitch
+              checked={settings.preloadNextTrack}
+              ariaLabel="Preload next track chunks"
+              onToggle={() =>
+                onChange({
+                  ...settings,
+                  preloadNextTrack: !settings.preloadNextTrack,
+                })
+              }
+            />
+          </div>
+
           {/* Session Control */}
           <div className="space-y-2.5">
             <div className="flex items-start justify-between gap-4">

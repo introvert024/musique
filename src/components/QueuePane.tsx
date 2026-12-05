@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { formatDuration } from '../../shared/url.js';
 import type { QueueItem, RepeatMode, SavedQueue } from '../../shared/types.js';
+import type { PreloadStatus } from './DualDeckPlayer.js';
 import { exportQueueJson, parseImportedQueueJson } from '../utils/storage.js';
 
 interface QueuePaneProps {
@@ -30,6 +31,7 @@ interface QueuePaneProps {
   crossfadeEnabled?: boolean;
   crossfadeSessionControlEnabled?: boolean;
   crossfadeSessionPaused?: boolean;
+  preloadStatus?: PreloadStatus | null;
   onSelectTrack: (index: number) => void;
   onRemoveItem: (queueItemId: string) => void;
   onReorderItem: (fromIndex: number, toIndex: number) => void;
@@ -53,6 +55,7 @@ export function QueuePane({
   crossfadeEnabled = false,
   crossfadeSessionControlEnabled = false,
   crossfadeSessionPaused = false,
+  preloadStatus = null,
   onSelectTrack,
   onRemoveItem,
   onReorderItem,
@@ -440,12 +443,33 @@ export function QueuePane({
                       </div>
 
                       <div className="min-w-0 flex-1">
-                        <div
-                          className={`text-xs font-medium truncate ${
-                            isCurrent ? 'text-rose-200' : 'text-zinc-100'
-                          }`}
-                        >
-                          {item.title}
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <div
+                            className={`text-xs font-medium truncate ${
+                              isCurrent ? 'text-rose-200' : 'text-zinc-100'
+                            }`}
+                          >
+                            {item.title}
+                          </div>
+                          {!isCurrent &&
+                            idx === currentIndex + 1 &&
+                            preloadStatus &&
+                            preloadStatus.videoId === item.videoId && (
+                              <span
+                                title={
+                                  preloadStatus.state === 'ready'
+                                    ? 'Next track chunks pre-buffered for gapless switch & crossfade'
+                                    : 'Pre-buffering next track chunks...'
+                                }
+                                className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide ${
+                                  preloadStatus.state === 'ready'
+                                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30'
+                                    : 'bg-sky-500/15 text-sky-300 border border-sky-400/25'
+                                }`}
+                              >
+                                {preloadStatus.state === 'ready' ? 'Buffered' : 'Loading'}
+                              </span>
+                            )}
                         </div>
                         <div className="text-[11px] text-zinc-400 truncate">
                           {item.artist}

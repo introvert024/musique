@@ -169,6 +169,7 @@ export function DedicatedDisplayView() {
       {deckTarget ? (
         <DualDeckPlayer
           target={deckTarget}
+          nextTrack={snapshot?.nextTrack ?? null}
           active={isTransferMode || mediaView === 'video'}
           isPlaying={snapshot?.isPlaying ?? false}
           volume={snapshot?.volume ?? 85}

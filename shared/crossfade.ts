@@ -11,6 +11,7 @@ export interface CrossfadeSettings {
   onManualSkip: boolean;
   onAutoAdvance: boolean;
   sessionControlEnabled: boolean;
+  preloadNextTrack: boolean;
 }
 
 export const DEFAULT_CROSSFADE_SETTINGS: CrossfadeSettings = {
@@ -20,6 +21,7 @@ export const DEFAULT_CROSSFADE_SETTINGS: CrossfadeSettings = {
   onManualSkip: true,
   onAutoAdvance: true,
   sessionControlEnabled: true,
+  preloadNextTrack: true,
 };
 
 export const CROSSFADE_CURVE_LABELS: Record<CrossfadeCurve, string> = {

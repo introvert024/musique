@@ -62,6 +62,7 @@ export interface YouTubePlaylistSummary {
 
 export interface SyncPlaybackSnapshot {
   currentTrack: QueueItem | null;
+  nextTrack?: Track | null;
   currentIndex: number;
   queueLength: number;
   isPlaying: boolean;

@@ -35,7 +35,11 @@ import type {
   Track,
 } from '../shared/types.js';
 import { CrossfadeModal } from './components/CrossfadeModal.js';
-import { DualDeckPlayer, type DualDeckTarget } from './components/DualDeckPlayer.js';
+import {
+  DualDeckPlayer,
+  type DualDeckTarget,
+  type PreloadStatus,
+} from './components/DualDeckPlayer.js';
 import { GoogleAuthModal } from './components/GoogleAuthModal.js';
 import { QueuePane } from './components/QueuePane.js';
 import { SearchPane } from './components/SearchPane.js';
@@ -113,6 +117,7 @@ export function App() {
   const [crossfadeSessionPaused, setCrossfadeSessionPaused] = useState<boolean>(false);
   const [showCrossfadeModal, setShowCrossfadeModal] = useState<boolean>(false);
   const [isCrossfading, setIsCrossfading] = useState<boolean>(false);
+  const [preloadStatus, setPreloadStatus] = useState<PreloadStatus | null>(null);
 
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [currentTime, setCurrentTime] = useState<number>(0);
@@ -169,6 +174,31 @@ export function App() {
       ? queueState.items[queueState.currentIndex]
       : null;
 
+  const nextUpTrack: QueueItem | null = useMemo(() => {
+    const adv = advanceTrack(
+      queueState.items.length,
+      queueState.currentIndex,
+      repeatMode
+    );
+    if (!adv.shouldPlay || adv.replaySame) return null;
+    return queueState.items[adv.nextIndex] ?? null;
+  }, [queueState.items, queueState.currentIndex, repeatMode]);
+
+  // Preload high-res artwork images for the next 5 queued tracks so Picture mode transitions never flash
+  useEffect(() => {
+    if (queueState.items.length === 0) return;
+    const start = Math.max(0, queueState.currentIndex);
+    const upcoming = queueState.items.slice(start, start + 6);
+    for (const item of upcoming) {
+      for (const src of [item.artworkUrl, item.thumbnailUrl, item.videoThumbUrl]) {
+        if (src) {
+          const img = new Image();
+          img.src = src;
+        }
+      }
+    }
+  }, [queueState.items, queueState.currentIndex]);
+
   const supportsDocumentPip =
     typeof window !== 'undefined' && 'documentPictureInPicture' in window;
 
@@ -176,6 +206,7 @@ export function App() {
   const latestStateRef = useRef({
     queueState,
     currentTrack,
+    nextUpTrack,
     isPlaying,
     currentTime,
     duration,
@@ -193,6 +224,7 @@ export function App() {
   latestStateRef.current = {
     queueState,
     currentTrack,
+    nextUpTrack,
     isPlaying,
     currentTime,
     duration,
@@ -297,6 +329,7 @@ export function App() {
       const s = latestStateRef.current;
       const payload: SyncPlaybackSnapshot = {
         currentTrack: s.currentTrack,
+        nextTrack: s.nextUpTrack,
         currentIndex: s.queueState.currentIndex,
         queueLength: s.queueState.items.length,
         isPlaying: s.isPlaying,
@@ -561,6 +594,7 @@ export function App() {
     broadcastSnapshot,
     currentTrack?.videoId,
     currentTrack?.queueItemId,
+    nextUpTrack?.videoId,
     queueState.currentIndex,
     queueState.items.length,
     isPlaying,
@@ -1474,6 +1508,7 @@ export function App() {
                 crossfadeEnabled={crossfade.enabled}
                 crossfadeSessionControlEnabled={crossfade.sessionControlEnabled}
                 crossfadeSessionPaused={crossfadeSessionPaused}
+                preloadStatus={preloadStatus}
                 onSelectTrack={handleSelectQueueTrack}
                 onRemoveItem={handleRemoveQueueItem}
                 onReorderItem={handleReorderQueueItem}
@@ -1571,6 +1606,7 @@ export function App() {
                 crossfadeEnabled={crossfade.enabled}
                 crossfadeSessionControlEnabled={crossfade.sessionControlEnabled}
                 crossfadeSessionPaused={crossfadeSessionPaused}
+                preloadStatus={preloadStatus}
                 onSelectTrack={(i) => {
                   handleSelectQueueTrack(i);
                   setMobileTab('stage');
@@ -1621,6 +1657,7 @@ export function App() {
           >
             <DualDeckPlayer
               target={dualDeckTarget}
+              nextTrack={nextUpTrack}
               active={isLocalAudioActive}
               isPlaying={isPlaying}
               volume={volume}
@@ -1669,6 +1706,7 @@ export function App() {
               onEnded={handleTrackEnded}
               onError={(msg) => setPlayerError(msg)}
               onCrossfadeStateChange={setIsCrossfading}
+              onPreloadStatusChange={setPreloadStatus}
             />
 
             {/* Hover-only Fullscreen toggle for Floating Pop-Out */}

@@ -19,8 +19,14 @@ export interface DualDeckTarget {
   resumeTime?: number;
 }
 
+export interface PreloadStatus {
+  videoId: string;
+  state: 'buffering' | 'ready';
+}
+
 interface DualDeckPlayerProps {
   target: DualDeckTarget | null;
+  nextTrack?: Track | null;
   active: boolean;
   isPlaying: boolean;
   volume: number;
@@ -39,12 +45,14 @@ interface DualDeckPlayerProps {
   onEnded?: () => void;
   onError?: (message: string) => void;
   onCrossfadeStateChange?: (isCrossfading: boolean) => void;
+  onPreloadStatusChange?: (status: PreloadStatus | null) => void;
 }
 
 type DeckId = 0 | 1;
 
 export function DualDeckPlayer({
   target,
+  nextTrack = null,
   active,
   isPlaying,
   volume,
@@ -63,6 +71,7 @@ export function DualDeckPlayer({
   onEnded,
   onError,
   onCrossfadeStateChange,
+  onPreloadStatusChange,
 }: DualDeckPlayerProps) {
   const host0Ref = useRef<HTMLDivElement | null>(null);
   const host1Ref = useRef<HTMLDivElement | null>(null);
@@ -93,12 +102,23 @@ export function DualDeckPlayer({
     durationMs: number;
   } | null>(null);
 
+  // Standby deck pre-buffer tracking
+  const prebufferRef = useRef<{
+    deckId: DeckId;
+    videoId: string;
+    status: 'buffering' | 'ready';
+  } | null>(null);
+  const prebufferScheduleTimerRef = useRef<number | null>(null);
+  const prebufferChunkTimerRef = useRef<number | null>(null);
+  const prebufferFailSafeRef = useRef<number | null>(null);
+
   const callbacksRef = useRef({
     onTimeUpdate,
     onPlayStateChange,
     onEnded,
     onError,
     onCrossfadeStateChange,
+    onPreloadStatusChange,
   });
   callbacksRef.current = {
     onTimeUpdate,
@@ -106,10 +126,12 @@ export function DualDeckPlayer({
     onEnded,
     onError,
     onCrossfadeStateChange,
+    onPreloadStatusChange,
   };
 
   const propsRef = useRef({
     target,
+    nextTrack,
     active,
     isPlaying,
     volume,
@@ -120,6 +142,7 @@ export function DualDeckPlayer({
   });
   propsRef.current = {
     target,
+    nextTrack,
     active,
     isPlaying,
     volume,
@@ -130,6 +153,21 @@ export function DualDeckPlayer({
   };
 
   const getEffectiveVolume = () => (propsRef.current.muted ? 0 : propsRef.current.volume);
+
+  const clearPrebufferTimers = () => {
+    if (prebufferScheduleTimerRef.current !== null) {
+      window.clearTimeout(prebufferScheduleTimerRef.current);
+      prebufferScheduleTimerRef.current = null;
+    }
+    if (prebufferChunkTimerRef.current !== null) {
+      window.clearTimeout(prebufferChunkTimerRef.current);
+      prebufferChunkTimerRef.current = null;
+    }
+    if (prebufferFailSafeRef.current !== null) {
+      window.clearTimeout(prebufferFailSafeRef.current);
+      prebufferFailSafeRef.current = null;
+    }
+  };
 
   const stopFadeTimers = () => {
     if (fadeTimerRef.current !== null) {
@@ -280,6 +318,58 @@ export function DualDeckPlayer({
               onStateChange: (e) => {
                 if (disposed) return;
 
+                // Capture initial audio/video chunks silently when warming standby deck
+                const warm = prebufferRef.current;
+                if (
+                  warm &&
+                  warm.deckId === deckId &&
+                  warm.status === 'buffering' &&
+                  deckId !== activeDeckRef.current &&
+                  e.data === 1
+                ) {
+                  try {
+                    e.target.mute();
+                    e.target.setVolume(0);
+                  } catch {
+                    // Ignore
+                  }
+                  if (prebufferChunkTimerRef.current !== null) {
+                    window.clearTimeout(prebufferChunkTimerRef.current);
+                  }
+                  prebufferChunkTimerRef.current = window.setTimeout(() => {
+                    const currentWarm = prebufferRef.current;
+                    if (
+                      !currentWarm ||
+                      currentWarm.deckId !== deckId ||
+                      currentWarm.videoId !== warm.videoId ||
+                      deckId === activeDeckRef.current
+                    ) {
+                      return;
+                    }
+                    try {
+                      e.target.mute();
+                      e.target.pauseVideo();
+                      e.target.seekTo(0, true);
+                    } catch {
+                      // Ignore
+                    }
+                    if (prebufferFailSafeRef.current !== null) {
+                      window.clearTimeout(prebufferFailSafeRef.current);
+                      prebufferFailSafeRef.current = null;
+                    }
+                    prebufferRef.current = {
+                      deckId,
+                      videoId: warm.videoId,
+                      status: 'ready',
+                    };
+                    callbacksRef.current.onPreloadStatusChange?.({
+                      videoId: warm.videoId,
+                      state: 'ready',
+                    });
+                  }, 550);
+                  return;
+                }
+
                 // Start crossfade ramp as soon as incoming deck actually starts playing
                 const pending = pendingFadeStartRef.current;
                 if (pending && pending.newDeck === deckId && e.data === 1) {
@@ -301,6 +391,12 @@ export function DualDeckPlayer({
               },
               onError: (e) => {
                 if (disposed) return;
+                if (prebufferRef.current?.deckId === deckId) {
+                  clearPrebufferTimers();
+                  prebufferRef.current = null;
+                  callbacksRef.current.onPreloadStatusChange?.(null);
+                  return;
+                }
                 if (deckId === activeDeckRef.current) {
                   callbacksRef.current.onError?.(describeYTError(e.data));
                 }
@@ -325,8 +421,10 @@ export function DualDeckPlayer({
     return () => {
       disposed = true;
       stopFadeTimers();
+      clearPrebufferTimers();
       readyRef.current = [false, false];
       loadedKeysRef.current = [null, null];
+      prebufferRef.current = null;
       for (const id of [0, 1] as DeckId[]) {
         try {
           playersRef.current[id]?.destroy();
@@ -344,6 +442,9 @@ export function DualDeckPlayer({
 
     if (!active || !target) {
       stopFadeTimers();
+      clearPrebufferTimers();
+      prebufferRef.current = null;
+      callbacksRef.current.onPreloadStatusChange?.(null);
       setIsFading(false);
       callbacksRef.current.onCrossfadeStateChange?.(false);
       for (const id of [0, 1] as DeckId[]) {
@@ -376,9 +477,19 @@ export function DualDeckPlayer({
       shouldCrossfadeOnTrigger(crossfade, crossfadeSessionPaused, triggerKind);
 
     const otherDeck: DeckId = currDeck === 0 ? 1 : 0;
+    const prebufferedMatch =
+      prebufferRef.current &&
+      prebufferRef.current.deckId === otherDeck &&
+      prebufferRef.current.videoId === target.track.videoId &&
+      prebufferRef.current.status === 'ready' &&
+      (target.resumeTime || 0) < 0.5;
+
+    // Cancel any ongoing standby pre-buffering since we are switching decks now
+    clearPrebufferTimers();
+    prebufferRef.current = null;
+    callbacksRef.current.onPreloadStatusChange?.(null);
 
     if (canCrossfade && readyRef.current[otherDeck]) {
-      // Finish/halt any previous stale fade before ping-ponging to standby deck
       stopFadeTimers();
 
       const oldDeck = currDeck;
@@ -408,19 +519,27 @@ export function DualDeckPlayer({
           newPlayer.setVolume(0);
           loadedKeysRef.current[newDeck] = target.itemKey;
           pendingFadeStartRef.current = { oldDeck, newDeck, durationMs };
-          newPlayer.loadVideoById({
-            videoId: target.track.videoId,
-            startSeconds: target.resumeTime || 0,
-          });
 
-          // Safety fallback: begin ramp within 1.8s even if YT state event is delayed
+          if (prebufferedMatch) {
+            if ((newPlayer.getCurrentTime?.() || 0) > 0.35) {
+              newPlayer.seekTo(0, true);
+            }
+            newPlayer.playVideo();
+          } else {
+            newPlayer.loadVideoById({
+              videoId: target.track.videoId,
+              startSeconds: target.resumeTime || 0,
+            });
+          }
+
+          // Safety fallback if YT state event is delayed
           fadeWaitTimerRef.current = window.setTimeout(() => {
             const pending = pendingFadeStartRef.current;
             if (pending && pending.newDeck === newDeck) {
               pendingFadeStartRef.current = null;
               runCrossfadeRamp(pending.oldDeck, pending.newDeck, pending.durationMs);
             }
-          }, 1800);
+          }, prebufferedMatch ? 650 : 1800);
         }
       } catch {
         finishCrossfade(oldDeck, newDeck);
@@ -428,7 +547,54 @@ export function DualDeckPlayer({
       return;
     }
 
-    // Standard non-crossfaded switch on current active deck
+    // Fast gapless handoff when standby deck already pre-buffered this track (even with crossfade off)
+    if (prebufferedMatch && isPlaying && readyRef.current[otherDeck]) {
+      stopFadeTimers();
+      setIsFading(false);
+      callbacksRef.current.onCrossfadeStateChange?.(false);
+
+      const oldPlayer = playersRef.current[currDeck];
+      const newPlayer = playersRef.current[otherDeck];
+      try {
+        if (readyRef.current[currDeck] && oldPlayer) {
+          oldPlayer.setVolume(0);
+          oldPlayer.pauseVideo();
+        }
+      } catch {
+        // Ignore
+      }
+      loadedKeysRef.current[currDeck] = null;
+
+      activeDeckRef.current = otherDeck;
+      setActiveDeck(otherDeck);
+      setDeckTracks((prev) => {
+        const next: [Track | null, Track | null] = [...prev] as [
+          Track | null,
+          Track | null,
+        ];
+        next[otherDeck] = target.track;
+        return next;
+      });
+      setDeckOpacities(otherDeck === 0 ? [1, 0] : [0, 1]);
+
+      if (newPlayer) {
+        loadedKeysRef.current[otherDeck] = target.itemKey;
+        try {
+          if (muted) newPlayer.mute();
+          else newPlayer.unMute();
+          newPlayer.setVolume(volume);
+          if ((newPlayer.getCurrentTime?.() || 0) > 0.35) {
+            newPlayer.seekTo(0, true);
+          }
+          newPlayer.playVideo();
+        } catch {
+          // Ignore
+        }
+      }
+      return;
+    }
+
+    // Standard switch on current active deck
     stopFadeTimers();
     setIsFading(false);
     callbacksRef.current.onCrossfadeStateChange?.(false);
@@ -483,6 +649,122 @@ export function DualDeckPlayer({
     crossfadeSessionPaused,
     muted,
     volume,
+  ]);
+
+  // Pre-buffer next upcoming track's chunks silently on standby deck
+  useEffect(() => {
+    clearPrebufferTimers();
+
+    if (
+      !active ||
+      !isPlaying ||
+      isFading ||
+      !crossfade.preloadNextTrack ||
+      !target ||
+      !nextTrack ||
+      nextTrack.videoId === target.track.videoId
+    ) {
+      if (!isFading && prebufferRef.current) {
+        if (!nextTrack || prebufferRef.current.videoId !== nextTrack.videoId) {
+          prebufferRef.current = null;
+          callbacksRef.current.onPreloadStatusChange?.(null);
+        }
+      }
+      return;
+    }
+
+    const standbyDeck: DeckId = activeDeck === 0 ? 1 : 0;
+    const existing = prebufferRef.current;
+    if (
+      existing &&
+      existing.deckId === standbyDeck &&
+      existing.videoId === nextTrack.videoId
+    ) {
+      return;
+    }
+
+    // Delay briefly so active track claims initial bandwidth first
+    prebufferScheduleTimerRef.current = window.setTimeout(() => {
+      if (
+        !propsRef.current.active ||
+        !propsRef.current.isPlaying ||
+        !readyRef.current[standbyDeck]
+      ) {
+        return;
+      }
+
+      const standbyPlayer = playersRef.current[standbyDeck];
+      if (!standbyPlayer) return;
+
+      prebufferRef.current = {
+        deckId: standbyDeck,
+        videoId: nextTrack.videoId,
+        status: 'buffering',
+      };
+      callbacksRef.current.onPreloadStatusChange?.({
+        videoId: nextTrack.videoId,
+        state: 'buffering',
+      });
+
+      setDeckTracks((prev) => {
+        const next: [Track | null, Track | null] = [...prev] as [
+          Track | null,
+          Track | null,
+        ];
+        next[standbyDeck] = nextTrack;
+        return next;
+      });
+
+      try {
+        standbyPlayer.mute();
+        standbyPlayer.setVolume(0);
+        standbyPlayer.loadVideoById({
+          videoId: nextTrack.videoId,
+          startSeconds: 0,
+        });
+
+        // Failsafe if player takes longer than 4.5s to fire PLAYING
+        prebufferFailSafeRef.current = window.setTimeout(() => {
+          const cur = prebufferRef.current;
+          if (cur && cur.deckId === standbyDeck && cur.status === 'buffering') {
+            try {
+              standbyPlayer.mute();
+              standbyPlayer.pauseVideo();
+              standbyPlayer.seekTo(0, true);
+            } catch {
+              // Ignore
+            }
+            prebufferRef.current = {
+              deckId: standbyDeck,
+              videoId: cur.videoId,
+              status: 'ready',
+            };
+            callbacksRef.current.onPreloadStatusChange?.({
+              videoId: cur.videoId,
+              state: 'ready',
+            });
+          }
+        }, 4500);
+      } catch {
+        prebufferRef.current = null;
+        callbacksRef.current.onPreloadStatusChange?.(null);
+      }
+    }, 1500);
+
+    return () => {
+      if (prebufferScheduleTimerRef.current !== null) {
+        window.clearTimeout(prebufferScheduleTimerRef.current);
+        prebufferScheduleTimerRef.current = null;
+      }
+    };
+  }, [
+    active,
+    isPlaying,
+    isFading,
+    activeDeck,
+    target?.track.videoId,
+    nextTrack?.videoId,
+    crossfade.preloadNextTrack,
   ]);
 
   // Sync play/pause transitions on active deck (and cancel active fade if paused)
