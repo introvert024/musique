@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   Check,
   Copy,
+  ExternalLink,
   KeyRound,
   ListMusic,
   Loader2,
@@ -100,8 +101,13 @@ export function GoogleAuthModal({
           setPlaylists(list);
           setPlaylistsLoading(false);
           return;
-        } catch {
-          // Token lacks youtube.readonly scope — re-prompt incrementally
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : '';
+          // Project-level API disabled errors cannot be fixed by re-prompting OAuth consent
+          if (/has not been used in project|is disabled|accessNotConfigured/i.test(msg)) {
+            throw err;
+          }
+          // Otherwise token likely lacks youtube.readonly scope — re-prompt incrementally
         }
       }
       await handleSignIn(true);
@@ -144,6 +150,10 @@ export function GoogleAuthModal({
     }
   };
 
+  const consoleEnableUrl = error?.match(
+    /https:\/\/console(?:\.developers)?\.google\.com\/[^\s]+/i
+  )?.[0];
+
   return (
     <div className="fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
       <div className="w-full max-w-md rounded-2xl border border-white/15 bg-[#11111a] shadow-2xl overflow-hidden">
@@ -173,8 +183,24 @@ export function GoogleAuthModal({
 
         <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto">
           {error && (
-            <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 p-3 text-xs text-rose-200">
-              {error}
+            <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 p-3 text-xs text-rose-200 space-y-2.5 [overflow-wrap:anywhere]">
+              <p>{error}</p>
+              {consoleEnableUrl && (
+                <div className="space-y-2 pt-0.5">
+                  <a
+                    href={consoleEnableUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-rose-500 hover:bg-rose-400 px-3 py-1.5 text-[11px] font-semibold text-white transition"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                    <span>Enable YouTube Data API v3 in Google Cloud</span>
+                  </a>
+                  <p className="text-[11px] text-rose-100/80 leading-relaxed">
+                    After clicking Enable in Google Cloud Console, wait ~1 minute and click Load My Playlists again. Or paste any public/unlisted YouTube playlist link in <strong className="text-white">Song Search → Link / Batch</strong> right now without enabling this API.
+                  </p>
+                </div>
+              )}
             </div>
           )}
 
