@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -26,11 +26,15 @@ interface QueuePaneProps {
   repeatMode: RepeatMode;
   savedQueues: SavedQueue[];
   activeQueueName: string;
+  crossfadeEnabled?: boolean;
+  crossfadeSessionControlEnabled?: boolean;
+  crossfadeSessionPaused?: boolean;
   onSelectTrack: (index: number) => void;
   onRemoveItem: (queueItemId: string) => void;
   onReorderItem: (fromIndex: number, toIndex: number) => void;
   onClearQueue: () => void;
   onShuffleOwnQueue: () => void;
+  onToggleCrossfadeSessionPaused?: () => void;
   onCycleRepeat: () => void;
   onSaveQueueAs: (name: string) => void;
   onLoadSavedQueue: (saved: SavedQueue, mode: 'replace' | 'append') => void;
@@ -45,11 +49,15 @@ export function QueuePane({
   repeatMode,
   savedQueues,
   activeQueueName,
+  crossfadeEnabled = false,
+  crossfadeSessionControlEnabled = false,
+  crossfadeSessionPaused = false,
   onSelectTrack,
   onRemoveItem,
   onReorderItem,
   onClearQueue,
   onShuffleOwnQueue,
+  onToggleCrossfadeSessionPaused,
   onCycleRepeat,
   onSaveQueueAs,
   onLoadSavedQueue,
@@ -64,6 +72,15 @@ export function QueuePane({
   const [showImportModal, setShowImportModal] = useState(false);
   const [importText, setImportText] = useState('');
   const [importError, setImportError] = useState<string | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressTriggeredRef = useRef(false);
+
+  const clearShuffleLongPress = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
 
   const totalSeconds = items.reduce((sum, item) => sum + (item.durationSeconds || 0), 0);
 
@@ -270,10 +287,41 @@ export function QueuePane({
           <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
-              onClick={onShuffleOwnQueue}
-              disabled={items.length <= 1}
-              title="Shuffle ONLY your personal queue (no external tracks added)"
-              className="p-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.1] disabled:opacity-35 text-zinc-300 transition cursor-pointer"
+              onPointerDown={() => {
+                longPressTriggeredRef.current = false;
+                if (crossfadeEnabled && crossfadeSessionControlEnabled) {
+                  clearShuffleLongPress();
+                  longPressTimerRef.current = window.setTimeout(() => {
+                    longPressTriggeredRef.current = true;
+                    onToggleCrossfadeSessionPaused?.();
+                  }, 500);
+                }
+              }}
+              onPointerUp={clearShuffleLongPress}
+              onPointerLeave={clearShuffleLongPress}
+              onPointerCancel={clearShuffleLongPress}
+              onClick={() => {
+                if (longPressTriggeredRef.current) {
+                  longPressTriggeredRef.current = false;
+                  return;
+                }
+                if (items.length > 1) {
+                  onShuffleOwnQueue();
+                }
+              }}
+              disabled={items.length <= 1 && !(crossfadeEnabled && crossfadeSessionControlEnabled)}
+              title={
+                crossfadeEnabled && crossfadeSessionControlEnabled
+                  ? `Shuffle personal queue (long-press to ${
+                      crossfadeSessionPaused ? 'resume' : 'pause'
+                    } crossfade)`
+                  : 'Shuffle ONLY your personal queue (no external tracks added)'
+              }
+              className={`p-1.5 rounded-lg border transition cursor-pointer disabled:opacity-35 ${
+                crossfadeEnabled && crossfadeSessionControlEnabled && crossfadeSessionPaused
+                  ? 'bg-amber-500/15 border-amber-400/35 text-amber-300'
+                  : 'bg-white/[0.04] hover:bg-white/[0.1] border-transparent text-zinc-300'
+              }`}
             >
               <Shuffle className="w-3.5 h-3.5" />
             </button>

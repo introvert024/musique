@@ -1,3 +1,7 @@
+import {
+  DEFAULT_CROSSFADE_SETTINGS,
+  type CrossfadeSettings,
+} from '../../shared/crossfade.js';
 import type {
   DedicatedAudioMode,
   MediaViewMode,
@@ -22,6 +26,7 @@ export interface PersistedSettings {
   dedicatedAudioMode: DedicatedAudioMode;
   leftWidthPercent: number;
   rightWidthPercent: number;
+  crossfade: CrossfadeSettings;
 }
 
 export const DEFAULT_SETTINGS: PersistedSettings = {
@@ -32,6 +37,7 @@ export const DEFAULT_SETTINGS: PersistedSettings = {
   dedicatedAudioMode: 'transfer',
   leftWidthPercent: 30,
   rightWidthPercent: 28,
+  crossfade: DEFAULT_CROSSFADE_SETTINGS,
 };
 
 function safeParse<T>(raw: string | null, fallback: T): T {
@@ -102,7 +108,14 @@ export function loadSettings(): PersistedSettings {
     localStorage.getItem(STORAGE_KEYS.settings),
     {}
   );
-  return { ...DEFAULT_SETTINGS, ...parsed };
+  return {
+    ...DEFAULT_SETTINGS,
+    ...parsed,
+    crossfade: {
+      ...DEFAULT_CROSSFADE_SETTINGS,
+      ...(parsed.crossfade || {}),
+    },
+  };
 }
 
 export function saveSettings(settings: PersistedSettings): void {

@@ -1,6 +1,7 @@
 import type { RefObject } from 'react';
 import {
   ArrowLeftRight,
+  AudioWaveform,
   ExternalLink,
   Film,
   Image as ImageIcon,
@@ -18,6 +19,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import type { CrossfadeSettings } from '../../shared/crossfade.js';
 import { formatDuration } from '../../shared/url.js';
 import type {
   DedicatedAudioMode,
@@ -43,6 +45,9 @@ interface StagePaneProps {
   queueEnded: boolean;
   playerError: string | null;
   supportsDocumentPip: boolean;
+  crossfade: CrossfadeSettings;
+  crossfadeSessionPaused: boolean;
+  isCrossfading: boolean;
   stageSlotRef: RefObject<HTMLDivElement | null>;
   onTogglePlay: () => void;
   onPrev: () => void;
@@ -56,6 +61,7 @@ interface StagePaneProps {
   onCycleRepeat: () => void;
   onReplayQueue: () => void;
   onReplayCurrent: () => void;
+  onOpenCrossfade: () => void;
 }
 
 export function StagePane({
@@ -74,6 +80,9 @@ export function StagePane({
   queueEnded,
   playerError,
   supportsDocumentPip,
+  crossfade,
+  crossfadeSessionPaused,
+  isCrossfading,
   stageSlotRef,
   onTogglePlay,
   onPrev,
@@ -87,6 +96,7 @@ export function StagePane({
   onCycleRepeat,
   onReplayQueue,
   onReplayCurrent,
+  onOpenCrossfade,
 }: StagePaneProps) {
   const effectiveDuration = duration || currentTrack?.durationSeconds || 0;
   const progressPct =
@@ -206,6 +216,30 @@ export function StagePane({
           >
             <Monitor className="w-3.5 h-3.5 text-emerald-400" />
             <span>Dedicated Display</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenCrossfade}
+            title="Configure Crossfade curve, duration, and triggers"
+            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium border transition cursor-pointer ${
+              crossfade.enabled && !crossfadeSessionPaused
+                ? isCrossfading
+                  ? 'bg-sky-500/30 border-sky-400 text-sky-100 animate-pulse'
+                  : 'bg-sky-500/20 border-sky-400/40 text-sky-200'
+                : crossfade.enabled && crossfadeSessionPaused
+                  ? 'bg-amber-500/15 border-amber-400/35 text-amber-200'
+                  : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-zinc-300'
+            }`}
+          >
+            <AudioWaveform className="w-3.5 h-3.5 text-sky-400" />
+            <span>
+              {crossfade.enabled
+                ? crossfadeSessionPaused
+                  ? 'Crossfade Paused'
+                  : `Crossfade ${crossfade.durationSeconds}s`
+                : 'Crossfade'}
+            </span>
           </button>
         </div>
       </div>

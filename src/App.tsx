@@ -7,6 +7,10 @@ import {
   Search,
 } from 'lucide-react';
 import {
+  shouldCrossfadeOnTrigger,
+  type CrossfadeSettings,
+} from '../shared/crossfade.js';
+import {
   advanceTrack,
   appendTracks,
   insertAndPlayNow,
@@ -28,12 +32,12 @@ import type {
   SyncPlaybackSnapshot,
   Track,
 } from '../shared/types.js';
-import { ArtworkDisplay } from './components/ArtworkDisplay.js';
+import { CrossfadeModal } from './components/CrossfadeModal.js';
+import { DualDeckPlayer, type DualDeckTarget } from './components/DualDeckPlayer.js';
 import { GoogleAuthModal } from './components/GoogleAuthModal.js';
 import { QueuePane } from './components/QueuePane.js';
 import { SearchPane } from './components/SearchPane.js';
 import { StagePane } from './components/StagePane.js';
-import { YouTubeEmbed } from './components/YouTubeEmbed.js';
 import {
   fetchRuntimeGoogleClientId,
   loadConfiguredClientId,
@@ -97,11 +101,22 @@ export function App() {
   const [repeatMode, setRepeatMode] = useState<RepeatMode>(initialSettings.repeatMode);
   const [volume, setVolume] = useState<number>(initialSettings.volume);
   const [muted, setMuted] = useState<boolean>(initialSettings.muted);
+  const [crossfade, setCrossfade] = useState<CrossfadeSettings>(
+    initialSettings.crossfade
+  );
+  const [crossfadeSessionPaused, setCrossfadeSessionPaused] = useState<boolean>(false);
+  const [showCrossfadeModal, setShowCrossfadeModal] = useState<boolean>(false);
+  const [isCrossfading, setIsCrossfading] = useState<boolean>(false);
 
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [currentTime, setCurrentTime] = useState<number>(0);
   const [duration, setDuration] = useState<number>(0);
-  const [resumeTime, setResumeTime] = useState<number>(0);
+  const resumeTimeRef = useRef<number>(0);
+  const [transitionInfo, setTransitionInfo] = useState<{
+    trigger: 'manual' | 'auto' | 'instant';
+    nonce: number;
+  }>({ trigger: 'instant', nonce: 0 });
+  const autoCrossfadeItemRef = useRef<string | null>(null);
   const [seekRequest, setSeekRequest] = useState<{ seconds: number; nonce: number } | null>(
     null
   );
@@ -163,6 +178,9 @@ export function App() {
     dedicatedAudioMode,
     repeatMode,
     queueEnded,
+    crossfade,
+    crossfadeSessionPaused,
+    isCrossfading,
   });
   latestStateRef.current = {
     queueState,
@@ -177,6 +195,9 @@ export function App() {
     dedicatedAudioMode,
     repeatMode,
     queueEnded,
+    crossfade,
+    crossfadeSessionPaused,
+    isCrossfading,
   };
 
   // Fetch runtime Google Client ID from /api/config (for Vercel runtime env vars)
@@ -204,6 +225,7 @@ export function App() {
       dedicatedAudioMode,
       leftWidthPercent: leftWidthPct,
       rightWidthPercent: rightWidthPct,
+      crossfade,
     });
   }, [
     mediaView,
@@ -213,6 +235,7 @@ export function App() {
     dedicatedAudioMode,
     leftWidthPct,
     rightWidthPct,
+    crossfade,
   ]);
 
   useEffect(() => {
@@ -278,6 +301,8 @@ export function App() {
         dedicatedAudioMode: s.dedicatedAudioMode,
         repeatMode: s.repeatMode,
         queueEnded: s.queueEnded,
+        crossfade: s.crossfade,
+        crossfadeSessionPaused: s.crossfadeSessionPaused,
         updatedAt: Date.now(),
         senderId,
         ...override,
@@ -306,9 +331,14 @@ export function App() {
     setQueueEnded(false);
     setPlayerError(null);
     setCurrentTime(0);
-    setResumeTime(0);
+    resumeTimeRef.current = 0;
 
     if (res.replaySame) {
+      if (shouldCrossfadeOnTrigger(s.crossfade, s.crossfadeSessionPaused, 'auto')) {
+        setTransitionInfo((t) => ({ trigger: 'auto', nonce: t.nonce + 1 }));
+        setIsPlaying(true);
+        return;
+      }
       const seek = { seconds: 0, nonce: Date.now() };
       setSeekRequest(seek);
       setIsPlaying(true);
@@ -316,9 +346,42 @@ export function App() {
       return;
     }
 
+    setTransitionInfo((t) => ({ trigger: 'auto', nonce: t.nonce + 1 }));
     setQueueState((prev) => ({ ...prev, currentIndex: res.nextIndex }));
     setIsPlaying(true);
   }, [broadcastSnapshot]);
+
+  // Trigger natural auto-advance crossfade before the outgoing track finishes
+  const maybeTriggerAutoCrossfade = useCallback((curr: number, dur: number) => {
+    const s = latestStateRef.current;
+    if (!s.currentTrack || !s.isPlaying || s.isCrossfading) return;
+    if (!shouldCrossfadeOnTrigger(s.crossfade, s.crossfadeSessionPaused, 'auto')) return;
+    if (dur <= s.crossfade.durationSeconds + 2 || curr < 1) return;
+
+    const remaining = dur - curr;
+    if (remaining > s.crossfade.durationSeconds) return;
+
+    const itemKey = `${s.currentTrack.queueItemId}-${s.queueState.currentIndex}`;
+    if (autoCrossfadeItemRef.current === itemKey) return;
+
+    const adv = advanceTrack(
+      s.queueState.items.length,
+      s.queueState.currentIndex,
+      s.repeatMode
+    );
+    if (!adv.shouldPlay) return;
+
+    autoCrossfadeItemRef.current = itemKey;
+    setQueueEnded(false);
+    setPlayerError(null);
+    setCurrentTime(0);
+    resumeTimeRef.current = 0;
+    setTransitionInfo((t) => ({ trigger: 'auto', nonce: t.nonce + 1 }));
+    if (!adv.replaySame) {
+      setQueueState((prev) => ({ ...prev, currentIndex: adv.nextIndex }));
+    }
+    setIsPlaying(true);
+  }, []);
 
   const handleNext = useCallback(() => {
     const s = latestStateRef.current;
@@ -329,14 +392,16 @@ export function App() {
       setQueueEnded(false);
       setPlayerError(null);
       setCurrentTime(0);
-      setResumeTime(0);
+      resumeTimeRef.current = 0;
+      setTransitionInfo((t) => ({ trigger: 'manual', nonce: t.nonce + 1 }));
       setQueueState((prev) => ({ ...prev, currentIndex: prev.currentIndex + 1 }));
       setIsPlaying(true);
     } else if (s.repeatMode === 'all') {
       setQueueEnded(false);
       setPlayerError(null);
       setCurrentTime(0);
-      setResumeTime(0);
+      resumeTimeRef.current = 0;
+      setTransitionInfo((t) => ({ trigger: 'manual', nonce: t.nonce + 1 }));
       setQueueState((prev) => ({ ...prev, currentIndex: 0 }));
       setIsPlaying(true);
     }
@@ -356,7 +421,7 @@ export function App() {
 
     if (res.restartCurrent) {
       setCurrentTime(0);
-      setResumeTime(0);
+      resumeTimeRef.current = 0;
       setSeekRequest({ seconds: 0, nonce: Date.now() });
       setIsPlaying(true);
       if (s.displayTarget === 'dedicated') {
@@ -366,7 +431,8 @@ export function App() {
     }
 
     setCurrentTime(0);
-    setResumeTime(0);
+    resumeTimeRef.current = 0;
+    setTransitionInfo((t) => ({ trigger: 'manual', nonce: t.nonce + 1 }));
     setQueueState((prev) => ({ ...prev, currentIndex: res.nextIndex }));
     setIsPlaying(true);
   }, [senderId]);
@@ -374,7 +440,7 @@ export function App() {
   const handleSeek = useCallback(
     (seconds: number) => {
       setCurrentTime(seconds);
-      setResumeTime(seconds);
+      resumeTimeRef.current = seconds;
       setQueueEnded(false);
       setSeekRequest({ seconds, nonce: Date.now() });
       if (latestStateRef.current.displayTarget === 'dedicated') {
@@ -411,12 +477,14 @@ export function App() {
           ) {
             setCurrentTime(msg.currentTime);
             if (msg.duration > 0) setDuration(msg.duration);
+            maybeTriggerAutoCrossfade(msg.currentTime, msg.duration);
           }
           break;
         case 'DEDICATED_CLOSED':
           if (latestStateRef.current.displayTarget === 'dedicated') {
-            setResumeTime(msg.lastTime || 0);
+            resumeTimeRef.current = msg.lastTime || 0;
             setCurrentTime(msg.lastTime || 0);
+            setTransitionInfo((t) => ({ trigger: 'instant', nonce: t.nonce + 1 }));
             setDisplayTarget('stage');
             setIsPlaying(msg.wasPlaying);
             showToast('Returned playback from Dedicated Display');
@@ -434,7 +502,7 @@ export function App() {
           break;
         case 'CMD_SEEK':
           setCurrentTime(msg.seconds);
-          setResumeTime(msg.seconds);
+          resumeTimeRef.current = msg.seconds;
           setSeekRequest({ seconds: msg.seconds, nonce: Date.now() });
           break;
         case 'CMD_SET_VOLUME':
@@ -456,7 +524,15 @@ export function App() {
       unsub();
       bus.close();
     };
-  }, [broadcastSnapshot, handleNext, handlePrev, handleTrackEnded, senderId, showToast]);
+  }, [
+    broadcastSnapshot,
+    handleNext,
+    handlePrev,
+    handleTrackEnded,
+    maybeTriggerAutoCrossfade,
+    senderId,
+    showToast,
+  ]);
 
   // Broadcast snapshot whenever core state changes while Dedicated Display is open
   useEffect(() => {
@@ -475,6 +551,8 @@ export function App() {
     dedicatedAudioMode,
     repeatMode,
     queueEnded,
+    crossfade,
+    crossfadeSessionPaused,
   ]);
 
   // Monitor if Dedicated Display window was closed externally
@@ -483,7 +561,8 @@ export function App() {
     const timer = window.setInterval(() => {
       if (dedicatedWinRef.current && dedicatedWinRef.current.closed) {
         dedicatedWinRef.current = null;
-        setResumeTime(latestStateRef.current.currentTime);
+        resumeTimeRef.current = latestStateRef.current.currentTime;
+        setTransitionInfo((t) => ({ trigger: 'instant', nonce: t.nonce + 1 }));
         setDisplayTarget('stage');
       }
     }, 800);
@@ -529,7 +608,7 @@ export function App() {
         height: 295,
       });
       pipWinRef.current = pipWin;
-      setResumeTime(s.currentTime);
+      resumeTimeRef.current = s.currentTime;
       setDisplayTarget('pip');
 
       pipWin.document.body.style.margin = '0';
@@ -580,8 +659,9 @@ export function App() {
         }
         pipPlayerRef.current = null;
         pipWinRef.current = null;
-        setResumeTime(lastTime);
+        resumeTimeRef.current = lastTime;
         setCurrentTime(lastTime);
+        setTransitionInfo((t) => ({ trigger: 'instant', nonce: t.nonce + 1 }));
         setDisplayTarget('stage');
       });
     } catch {
@@ -629,7 +709,7 @@ export function App() {
           return;
         }
         dedicatedWinRef.current = win;
-        setResumeTime(latestStateRef.current.currentTime);
+        resumeTimeRef.current = latestStateRef.current.currentTime;
         setDisplayTarget('dedicated');
         showToast('Opened Dedicated Display window');
       }
@@ -654,7 +734,8 @@ export function App() {
       setQueueEnded(false);
       setPlayerError(null);
       setCurrentTime(0);
-      setResumeTime(0);
+      resumeTimeRef.current = 0;
+      setTransitionInfo((t) => ({ trigger: 'manual', nonce: t.nonce + 1 }));
       setQueueState((prev) => insertAndPlayNow(prev, track));
       setIsPlaying(true);
       showToast(`Playing "${track.title}"`);
@@ -670,6 +751,8 @@ export function App() {
         const wasEmpty = prev.items.length === 0;
         const next = insertPlayNext(prev, tracks);
         if (wasEmpty) {
+          resumeTimeRef.current = 0;
+          setTransitionInfo((t) => ({ trigger: 'instant', nonce: t.nonce + 1 }));
           setIsPlaying(true);
         }
         return next;
@@ -691,6 +774,8 @@ export function App() {
         const wasEmpty = prev.items.length === 0;
         const next = appendTracks(prev, tracks);
         if (wasEmpty) {
+          resumeTimeRef.current = 0;
+          setTransitionInfo((t) => ({ trigger: 'instant', nonce: t.nonce + 1 }));
           setIsPlaying(true);
         }
         return next;
@@ -720,7 +805,8 @@ export function App() {
       setQueueState(nextQueue);
       setQueueEnded(false);
       setCurrentTime(0);
-      setResumeTime(0);
+      resumeTimeRef.current = 0;
+      setTransitionInfo((t) => ({ trigger: 'manual', nonce: t.nonce + 1 }));
       setIsPlaying(true);
       showToast(`Created & loaded queue "${name}"`);
     },
@@ -731,7 +817,8 @@ export function App() {
     setQueueEnded(false);
     setPlayerError(null);
     setCurrentTime(0);
-    setResumeTime(0);
+    resumeTimeRef.current = 0;
+    setTransitionInfo((t) => ({ trigger: 'manual', nonce: t.nonce + 1 }));
     setQueueState((prev) => ({ ...prev, currentIndex: index }));
     setIsPlaying(true);
   }, []);
@@ -796,7 +883,8 @@ export function App() {
         setActiveQueueName(saved.name);
         setQueueEnded(false);
         setCurrentTime(0);
-        setResumeTime(0);
+        resumeTimeRef.current = 0;
+        setTransitionInfo((t) => ({ trigger: 'manual', nonce: t.nonce + 1 }));
         setIsPlaying(cloned.items.length > 0);
         showToast(`Loaded "${saved.name}"`);
       } else {
@@ -829,12 +917,23 @@ export function App() {
       setQueueState(next);
       setQueueEnded(false);
       setCurrentTime(0);
-      setResumeTime(0);
+      resumeTimeRef.current = 0;
+      setTransitionInfo((t) => ({ trigger: 'instant', nonce: t.nonce + 1 }));
       setIsPlaying(next.items.length > 0);
       showToast(`Imported "${name}" (${next.items.length} tracks)`);
     },
     [showToast]
   );
+
+  const handleToggleCrossfadeSessionPaused = useCallback(() => {
+    setCrossfadeSessionPaused((prev) => {
+      const next = !prev;
+      showToast(
+        next ? 'Crossfade paused for this session' : 'Crossfade resumed for this session'
+      );
+      return next;
+    });
+  }, [showToast]);
 
   // Keyboard shortcuts outside text inputs
   useEffect(() => {
@@ -967,6 +1066,16 @@ export function App() {
     displayTarget === 'stage' && (isDesktop || mobileTab === 'stage');
 
   const isPopoutVisible = displayTarget === 'popout';
+
+  const dualDeckTarget: DualDeckTarget | null = useMemo(() => {
+    if (!currentTrack) return null;
+    return {
+      track: currentTrack,
+      itemKey: `${currentTrack.queueItemId}-${transitionInfo.nonce}`,
+      trigger: transitionInfo.trigger,
+      resumeTime: resumeTimeRef.current,
+    };
+  }, [currentTrack, transitionInfo]);
 
   // Single persistent host geometry (keeps YT iframe alive with ZERO reload between Stage & Popout!)
   const hostStyle: React.CSSProperties = !currentTrack
@@ -1176,6 +1285,9 @@ export function App() {
                 queueEnded={queueEnded}
                 playerError={playerError}
                 supportsDocumentPip={supportsDocumentPip}
+                crossfade={crossfade}
+                crossfadeSessionPaused={crossfadeSessionPaused}
+                isCrossfading={isCrossfading}
                 stageSlotRef={stageSlotRef}
                 onTogglePlay={() => {
                   setQueueEnded(false);
@@ -1193,6 +1305,7 @@ export function App() {
                 onDisplayTargetChange={handleDisplayTargetChange}
                 onDedicatedAudioModeChange={setDedicatedAudioMode}
                 onCycleRepeat={handleCycleRepeat}
+                onOpenCrossfade={() => setShowCrossfadeModal(true)}
                 onReplayCurrent={() => {
                   setQueueEnded(false);
                   handleSeek(0);
@@ -1202,7 +1315,8 @@ export function App() {
                   if (queueState.items.length === 0) return;
                   setQueueEnded(false);
                   setCurrentTime(0);
-                  setResumeTime(0);
+                  resumeTimeRef.current = 0;
+                  setTransitionInfo((t) => ({ trigger: 'instant', nonce: t.nonce + 1 }));
                   setQueueState((prev) => ({ ...prev, currentIndex: 0 }));
                   setIsPlaying(true);
                 }}
@@ -1227,11 +1341,15 @@ export function App() {
                 repeatMode={repeatMode}
                 savedQueues={savedQueues}
                 activeQueueName={activeQueueName}
+                crossfadeEnabled={crossfade.enabled}
+                crossfadeSessionControlEnabled={crossfade.sessionControlEnabled}
+                crossfadeSessionPaused={crossfadeSessionPaused}
                 onSelectTrack={handleSelectQueueTrack}
                 onRemoveItem={handleRemoveQueueItem}
                 onReorderItem={handleReorderQueueItem}
                 onClearQueue={handleClearQueue}
                 onShuffleOwnQueue={handleShuffleOwnQueue}
+                onToggleCrossfadeSessionPaused={handleToggleCrossfadeSessionPaused}
                 onCycleRepeat={handleCycleRepeat}
                 onSaveQueueAs={handleSaveQueueAs}
                 onLoadSavedQueue={handleLoadSavedQueue}
@@ -1274,6 +1392,9 @@ export function App() {
                 queueEnded={queueEnded}
                 playerError={playerError}
                 supportsDocumentPip={supportsDocumentPip}
+                crossfade={crossfade}
+                crossfadeSessionPaused={crossfadeSessionPaused}
+                isCrossfading={isCrossfading}
                 stageSlotRef={stageSlotRef}
                 onTogglePlay={() => {
                   setQueueEnded(false);
@@ -1291,6 +1412,7 @@ export function App() {
                 onDisplayTargetChange={handleDisplayTargetChange}
                 onDedicatedAudioModeChange={setDedicatedAudioMode}
                 onCycleRepeat={handleCycleRepeat}
+                onOpenCrossfade={() => setShowCrossfadeModal(true)}
                 onReplayCurrent={() => {
                   setQueueEnded(false);
                   handleSeek(0);
@@ -1300,7 +1422,8 @@ export function App() {
                   if (queueState.items.length === 0) return;
                   setQueueEnded(false);
                   setCurrentTime(0);
-                  setResumeTime(0);
+                  resumeTimeRef.current = 0;
+                  setTransitionInfo((t) => ({ trigger: 'instant', nonce: t.nonce + 1 }));
                   setQueueState((prev) => ({ ...prev, currentIndex: 0 }));
                   setIsPlaying(true);
                 }}
@@ -1313,6 +1436,9 @@ export function App() {
                 repeatMode={repeatMode}
                 savedQueues={savedQueues}
                 activeQueueName={activeQueueName}
+                crossfadeEnabled={crossfade.enabled}
+                crossfadeSessionControlEnabled={crossfade.sessionControlEnabled}
+                crossfadeSessionPaused={crossfadeSessionPaused}
                 onSelectTrack={(i) => {
                   handleSelectQueueTrack(i);
                   setMobileTab('stage');
@@ -1321,6 +1447,7 @@ export function App() {
                 onReorderItem={handleReorderQueueItem}
                 onClearQueue={handleClearQueue}
                 onShuffleOwnQueue={handleShuffleOwnQueue}
+                onToggleCrossfadeSessionPaused={handleToggleCrossfadeSessionPaused}
                 onCycleRepeat={handleCycleRepeat}
                 onSaveQueueAs={handleSaveQueueAs}
                 onLoadSavedQueue={handleLoadSavedQueue}
@@ -1333,8 +1460,8 @@ export function App() {
         )}
       </main>
 
-      {/* Single Persistent Player Host (Zero Reload across Stage <-> Pop-Out & Video <-> Picture) */}
-      {currentTrack && (
+      {/* Single Persistent Dual-Deck Player Host (Zero Reload across Stage <-> Pop-Out & Video <-> Picture) */}
+      {dualDeckTarget && (
         <div
           style={hostStyle}
           onMouseDown={isPopoutVisible ? startPopoutDrag : undefined}
@@ -1344,64 +1471,51 @@ export function App() {
               : 'rounded-2xl bg-black'
           }`}
         >
-          {/* Pure edge-to-edge Video + Picture Area (Zero Pop-Out UI buttons/bars) */}
+          {/* Pure edge-to-edge Video + Picture Dual-Deck Area (Zero Pop-Out UI buttons/bars) */}
           <div className="relative flex-1 min-h-0 w-full bg-black overflow-hidden rounded-xl">
-            <div
-              className={`absolute inset-0 transition-opacity duration-200 ${
-                mediaView === 'video'
-                  ? 'opacity-100 z-10'
-                  : 'opacity-0 pointer-events-none z-0'
-              }`}
-            >
-              <YouTubeEmbed
-                videoId={currentTrack.videoId}
-                active={isLocalAudioActive}
-                isPlaying={isPlaying}
-                volume={volume}
-                muted={muted}
-                seekRequest={seekRequest}
-                resumeTime={resumeTime}
-                onTimeUpdate={(curr, dur) => {
-                  setCurrentTime(curr);
-                  if (dur > 0) setDuration(dur);
-                  if (
-                    latestStateRef.current.displayTarget === 'dedicated' &&
-                    latestStateRef.current.dedicatedAudioMode === 'keep-main'
-                  ) {
-                    syncBusRef.current?.post({
-                      type: 'MAIN_TIME_UPDATE',
-                      senderId,
-                      currentTime: curr,
-                      duration: dur,
-                      isPlaying: latestStateRef.current.isPlaying,
-                    });
-                  }
-                }}
-                onPlayStateChange={(playing) => {
-                  if (isLocalAudioActive) {
-                    setIsPlaying(playing);
-                    if (playing) setQueueEnded(false);
-                  }
-                }}
-                onEnded={handleTrackEnded}
-                onError={(msg) => setPlayerError(msg)}
-              />
-            </div>
-
-            {mediaView === 'picture' && (
-              <div className="absolute inset-0 z-20">
-                <ArtworkDisplay
-                  track={currentTrack}
-                  isPlaying={isPlaying}
-                  compact={isPopoutVisible}
-                  pure={isPopoutVisible}
-                  artworkVariant={artworkVariant}
-                  onToggleArtworkVariant={() =>
-                    setArtworkVariant((v) => (v === 'cover' ? 'video-still' : 'cover'))
-                  }
-                />
-              </div>
-            )}
+            <DualDeckPlayer
+              target={dualDeckTarget}
+              active={isLocalAudioActive}
+              isPlaying={isPlaying}
+              volume={volume}
+              muted={muted}
+              mediaView={mediaView}
+              crossfade={crossfade}
+              crossfadeSessionPaused={crossfadeSessionPaused}
+              compactArtwork={isPopoutVisible}
+              pureArtwork={isPopoutVisible}
+              artworkVariant={artworkVariant}
+              onToggleArtworkVariant={() =>
+                setArtworkVariant((v) => (v === 'cover' ? 'video-still' : 'cover'))
+              }
+              seekRequest={seekRequest}
+              onTimeUpdate={(curr, dur) => {
+                setCurrentTime(curr);
+                if (dur > 0) setDuration(dur);
+                maybeTriggerAutoCrossfade(curr, dur);
+                if (
+                  latestStateRef.current.displayTarget === 'dedicated' &&
+                  latestStateRef.current.dedicatedAudioMode === 'keep-main'
+                ) {
+                  syncBusRef.current?.post({
+                    type: 'MAIN_TIME_UPDATE',
+                    senderId,
+                    currentTime: curr,
+                    duration: dur,
+                    isPlaying: latestStateRef.current.isPlaying,
+                  });
+                }
+              }}
+              onPlayStateChange={(playing) => {
+                if (isLocalAudioActive) {
+                  setIsPlaying(playing);
+                  if (playing) setQueueEnded(false);
+                }
+              }}
+              onEnded={handleTrackEnded}
+              onError={(msg) => setPlayerError(msg)}
+              onCrossfadeStateChange={setIsCrossfading}
+            />
           </div>
 
           {/* Invisible bottom-right resize corner for Floating Pop-Out */}
@@ -1414,6 +1528,19 @@ export function App() {
           )}
         </div>
       )}
+
+      {/* Crossfade Settings Modal */}
+      <CrossfadeModal
+        open={showCrossfadeModal}
+        settings={crossfade}
+        sessionPaused={crossfadeSessionPaused}
+        onChange={(next) => {
+          setCrossfade(next);
+          if (!next.enabled) setCrossfadeSessionPaused(false);
+        }}
+        onToggleSessionPaused={handleToggleCrossfadeSessionPaused}
+        onClose={() => setShowCrossfadeModal(false)}
+      />
 
       {/* Google Sign-In & YouTube Library Modal */}
       <GoogleAuthModal

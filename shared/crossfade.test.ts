@@ -1,0 +1,42 @@
+import { describe, expect, it } from 'vitest';
+import {
+  DEFAULT_CROSSFADE_SETTINGS,
+  evaluateCrossfadeGains,
+  shouldCrossfadeOnTrigger,
+} from './crossfade.js';
+
+describe('crossfade curve math and trigger rules', () => {
+  it('smooth S-curve starts at (1, 0), crosses at (0.5, 0.5), and ends at (0, 1)', () => {
+    const start = evaluateCrossfadeGains(0, 'smooth-s-curve');
+    expect(start.outgoing).toBeCloseTo(1, 5);
+    expect(start.incoming).toBeCloseTo(0, 5);
+
+    const mid = evaluateCrossfadeGains(0.5, 'smooth-s-curve');
+    expect(mid.outgoing).toBeCloseTo(0.5, 5);
+    expect(mid.incoming).toBeCloseTo(0.5, 5);
+
+    const end = evaluateCrossfadeGains(1, 'smooth-s-curve');
+    expect(end.outgoing).toBeCloseTo(0, 5);
+    expect(end.incoming).toBeCloseTo(1, 5);
+  });
+
+  it('equal-power curve keeps squared gain sum equal to 1 across transition', () => {
+    for (const t of [0, 0.25, 0.5, 0.75, 1]) {
+      const { outgoing, incoming } = evaluateCrossfadeGains(t, 'equal-power');
+      expect(outgoing * outgoing + incoming * incoming).toBeCloseTo(1, 5);
+    }
+  });
+
+  it('respects manual skip, auto-advance, and session pause toggles', () => {
+    const active = { ...DEFAULT_CROSSFADE_SETTINGS, enabled: true };
+    expect(shouldCrossfadeOnTrigger(active, false, 'manual')).toBe(true);
+    expect(shouldCrossfadeOnTrigger(active, false, 'auto')).toBe(true);
+    expect(shouldCrossfadeOnTrigger(active, true, 'manual')).toBe(false);
+    expect(shouldCrossfadeOnTrigger({ ...active, onManualSkip: false }, false, 'manual')).toBe(
+      false
+    );
+    expect(shouldCrossfadeOnTrigger({ ...active, onAutoAdvance: false }, false, 'auto')).toBe(
+      false
+    );
+  });
+});

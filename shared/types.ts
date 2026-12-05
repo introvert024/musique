@@ -1,3 +1,5 @@
+import type { CrossfadeSettings } from './crossfade.js';
+
 export type TrackSource = 'ytmusic' | 'youtube' | 'url';
 
 export interface Track {
@@ -72,6 +74,8 @@ export interface SyncPlaybackSnapshot {
   dedicatedAudioMode: DedicatedAudioMode;
   repeatMode: RepeatMode;
   queueEnded: boolean;
+  crossfade?: CrossfadeSettings;
+  crossfadeSessionPaused?: boolean;
   updatedAt: number;
   senderId: string;
 }

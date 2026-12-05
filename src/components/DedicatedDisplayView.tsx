@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Monitor } from 'lucide-react';
+import { DEFAULT_CROSSFADE_SETTINGS } from '../../shared/crossfade.js';
 import type {
   DedicatedAudioMode,
   MediaViewMode,
@@ -10,8 +11,7 @@ import {
   createSyncSenderId,
   loadSyncSnapshot,
 } from '../utils/sync.js';
-import { ArtworkDisplay } from './ArtworkDisplay.js';
-import { YouTubeEmbed } from './YouTubeEmbed.js';
+import { DualDeckPlayer, type DualDeckTarget } from './DualDeckPlayer.js';
 
 export function DedicatedDisplayView() {
   const senderId = useMemo(() => createSyncSenderId(), []);
@@ -25,6 +25,8 @@ export function DedicatedDisplayView() {
   const [seekRequest, setSeekRequest] = useState<{ seconds: number; nonce: number } | null>(
     null
   );
+  const [trackNonce, setTrackNonce] = useState(0);
+  const resumeTimeRef = useRef<number>(snapshot?.currentTime ?? 0);
 
   const latestRef = useRef({
     currentTime: localTime,
@@ -51,9 +53,15 @@ export function DedicatedDisplayView() {
       if (msg.type === 'STATE_SNAPSHOT') {
         const next = msg.payload;
         setSnapshot((prev) => {
-          const trackChanged = prev?.currentTrack?.videoId !== next.currentTrack?.videoId;
+          const trackChanged =
+            prev?.currentTrack?.queueItemId !== next.currentTrack?.queueItemId ||
+            prev?.currentTrack?.videoId !== next.currentTrack?.videoId;
           const timeDrift = Math.abs(latestRef.current.currentTime - next.currentTime);
-          if (trackChanged || timeDrift > 1.8) {
+          if (trackChanged) {
+            resumeTimeRef.current = next.currentTime;
+            setLocalTime(next.currentTime);
+            setTrackNonce((n) => n + 1);
+          } else if (timeDrift > 1.8) {
             setSeekRequest({ seconds: next.currentTime, nonce: Date.now() });
             setLocalTime(next.currentTime);
           }
@@ -121,64 +129,57 @@ export function DedicatedDisplayView() {
   const audioMode: DedicatedAudioMode = snapshot?.dedicatedAudioMode ?? 'transfer';
   const isTransferMode = audioMode === 'transfer';
 
+  const deckTarget: DualDeckTarget | null = useMemo(() => {
+    if (!track) return null;
+    return {
+      track,
+      itemKey: `${track.queueItemId}-${trackNonce}`,
+      trigger: 'manual',
+      resumeTime: resumeTimeRef.current,
+    };
+  }, [track, trackNonce]);
+
   return (
     <div
       onDoubleClick={() => void toggleFullscreen()}
       className="relative w-screen h-screen bg-[#050508] text-zinc-100 overflow-hidden select-none"
     >
-      {track ? (
-        <div className="relative w-full h-full">
-          {/* Pure full-bleed YouTube video (controls hidden, zero app UI overlay) */}
-          <div
-            className={`absolute inset-0 transition-opacity duration-300 ${
-              mediaView === 'video' ? 'opacity-100 z-10' : 'opacity-0 pointer-events-none z-0'
-            }`}
-          >
-            <YouTubeEmbed
-              videoId={track.videoId}
-              active={isTransferMode || mediaView === 'video'}
-              isPlaying={snapshot?.isPlaying ?? false}
-              volume={snapshot?.volume ?? 85}
-              muted={!isTransferMode || Boolean(snapshot?.muted)}
-              hideControls
-              seekRequest={seekRequest}
-              resumeTime={snapshot?.currentTime ?? 0}
-              onTimeUpdate={(curr, dur) => {
-                if (isTransferMode) {
-                  setLocalTime(curr);
-                  busRef.current?.post({
-                    type: 'DEDICATED_TIME_UPDATE',
-                    senderId,
-                    currentTime: curr,
-                    duration: dur,
-                    isPlaying: latestRef.current.isPlaying,
-                  });
-                }
-              }}
-              onPlayStateChange={(playing) => {
-                if (isTransferMode) {
-                  setLocalPlaying(playing);
-                }
-              }}
-              onEnded={() => {
-                if (isTransferMode) {
-                  busRef.current?.post({ type: 'CMD_TRACK_ENDED', senderId });
-                }
-              }}
-            />
-          </div>
-
-          {/* Pure full-bleed Picture / Artwork Showcase */}
-          {mediaView === 'picture' && (
-            <div className="absolute inset-0 z-20">
-              <ArtworkDisplay
-                track={track}
-                isPlaying={snapshot?.isPlaying ?? false}
-                pure
-              />
-            </div>
-          )}
-        </div>
+      {deckTarget ? (
+        <DualDeckPlayer
+          target={deckTarget}
+          active={isTransferMode || mediaView === 'video'}
+          isPlaying={snapshot?.isPlaying ?? false}
+          volume={snapshot?.volume ?? 85}
+          muted={!isTransferMode || Boolean(snapshot?.muted)}
+          mediaView={mediaView}
+          crossfade={snapshot?.crossfade ?? DEFAULT_CROSSFADE_SETTINGS}
+          crossfadeSessionPaused={Boolean(snapshot?.crossfadeSessionPaused)}
+          hideControls
+          pureArtwork
+          seekRequest={seekRequest}
+          onTimeUpdate={(curr, dur) => {
+            if (isTransferMode) {
+              setLocalTime(curr);
+              busRef.current?.post({
+                type: 'DEDICATED_TIME_UPDATE',
+                senderId,
+                currentTime: curr,
+                duration: dur,
+                isPlaying: latestRef.current.isPlaying,
+              });
+            }
+          }}
+          onPlayStateChange={(playing) => {
+            if (isTransferMode) {
+              setLocalPlaying(playing);
+            }
+          }}
+          onEnded={() => {
+            if (isTransferMode) {
+              busRef.current?.post({ type: 'CMD_TRACK_ENDED', senderId });
+            }
+          }}
+        />
       ) : (
         <div className="w-full h-full flex flex-col items-center justify-center text-center p-8 bg-[radial-gradient(circle_at_top,#2a1020_0%,#050508_65%)]">
           <div className="w-16 h-16 rounded-2xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center mb-4">
