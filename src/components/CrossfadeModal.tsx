@@ -344,19 +344,19 @@ export function CrossfadeModal({
             />
           </div>
 
-          {/* Preload / Pre-Buffer Next Track */}
+          {/* Preload / Pre-Buffer All Queue Songs (10s) */}
           <div className="flex items-start justify-between gap-4">
             <div>
               <div className="text-sm font-medium text-white">
-                Preload next track chunks
+                Pre-buffer all queue songs (10s)
               </div>
               <p className="text-xs text-zinc-400 mt-0.5">
-                Pre-buffers the next track in your queue on the standby deck for stutter-free skips and crossfades
+                Silently pre-buffers the first 10 seconds of every song in your queue for instant playback and stutter-free crossfades
               </p>
             </div>
             <ToggleSwitch
               checked={settings.preloadNextTrack}
-              ariaLabel="Preload next track chunks"
+              ariaLabel="Pre-buffer all queue songs"
               onToggle={() =>
                 onChange({
                   ...settings,

@@ -20,6 +20,7 @@ import {
 import { formatDuration } from '../../shared/url.js';
 import type { QueueItem, RepeatMode, SavedQueue } from '../../shared/types.js';
 import type { PreloadStatus } from './DualDeckPlayer.js';
+import type { PrebufferMap } from './QueuePrebufferWorker.js';
 import { exportQueueJson, parseImportedQueueJson } from '../utils/storage.js';
 
 interface QueuePaneProps {
@@ -32,6 +33,7 @@ interface QueuePaneProps {
   crossfadeSessionControlEnabled?: boolean;
   crossfadeSessionPaused?: boolean;
   preloadStatus?: PreloadStatus | null;
+  prebufferMap?: PrebufferMap;
   onSelectTrack: (index: number) => void;
   onRemoveItem: (queueItemId: string) => void;
   onReorderItem: (fromIndex: number, toIndex: number) => void;
@@ -56,6 +58,7 @@ export function QueuePane({
   crossfadeSessionControlEnabled = false,
   crossfadeSessionPaused = false,
   preloadStatus = null,
+  prebufferMap = {},
   onSelectTrack,
   onRemoveItem,
   onReorderItem,
@@ -281,6 +284,25 @@ export function QueuePane({
             <span className="font-medium text-zinc-200">{activeQueueName}</span> •{' '}
             {items.length} {items.length === 1 ? 'song' : 'songs'}
             {totalSeconds > 0 ? ` • ${formatDuration(totalSeconds)}` : ''}
+            {(() => {
+              const nonCurrent = items.filter((_, i) => i !== currentIndex);
+              if (nonCurrent.length === 0) return null;
+              const readyCount = nonCurrent.filter((item) => {
+                const entry = prebufferMap[item.videoId];
+                return (
+                  entry?.state === 'ready' ||
+                  (preloadStatus?.videoId === item.videoId &&
+                    preloadStatus.state === 'ready')
+                );
+              }).length;
+              if (readyCount === 0) return null;
+              return (
+                <span className="text-emerald-300/90">
+                  {' '}
+                  • {readyCount}/{nonCurrent.length} (10s buffered)
+                </span>
+              );
+            })()}
           </span>
 
           <div className="flex items-center gap-1 shrink-0">
@@ -452,24 +474,45 @@ export function QueuePane({
                             {item.title}
                           </div>
                           {!isCurrent &&
-                            idx === currentIndex + 1 &&
-                            preloadStatus &&
-                            preloadStatus.videoId === item.videoId && (
-                              <span
-                                title={
-                                  preloadStatus.state === 'ready'
-                                    ? 'Next track chunks pre-buffered for gapless switch & crossfade'
-                                    : 'Pre-buffering next track chunks...'
-                                }
-                                className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide ${
-                                  preloadStatus.state === 'ready'
-                                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30'
-                                    : 'bg-sky-500/15 text-sky-300 border border-sky-400/25'
-                                }`}
-                              >
-                                {preloadStatus.state === 'ready' ? 'Buffered' : 'Loading'}
-                              </span>
-                            )}
+                            (() => {
+                              const workerEntry = prebufferMap[item.videoId];
+                              const isNextMatch =
+                                idx === currentIndex + 1 &&
+                                preloadStatus &&
+                                preloadStatus.videoId === item.videoId;
+                              const isReady =
+                                workerEntry?.state === 'ready' ||
+                                (isNextMatch && preloadStatus?.state === 'ready');
+                              const isBuffering =
+                                !isReady &&
+                                (workerEntry?.state === 'buffering' ||
+                                  (isNextMatch && preloadStatus?.state === 'buffering'));
+
+                              if (!isReady && !isBuffering) return null;
+
+                              const label = isReady
+                                ? '10s Buffered'
+                                : workerEntry && workerEntry.bufferedSeconds > 0
+                                  ? `${workerEntry.bufferedSeconds}/10s`
+                                  : 'Buffering';
+
+                              return (
+                                <span
+                                  title={
+                                    isReady
+                                      ? 'First 10 seconds pre-buffered for instant playback & smooth crossfade'
+                                      : 'Pre-buffering first 10 seconds...'
+                                  }
+                                  className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide ${
+                                    isReady
+                                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30'
+                                      : 'bg-sky-500/15 text-sky-300 border border-sky-400/25'
+                                  }`}
+                                >
+                                  {label}
+                                </span>
+                              );
+                            })()}
                         </div>
                         <div className="text-[11px] text-zinc-400 truncate">
                           {item.artist}

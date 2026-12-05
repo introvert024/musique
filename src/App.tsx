@@ -47,6 +47,10 @@ import {
 import { GoogleAuthModal } from './components/GoogleAuthModal.js';
 import { LinkPhoneModal } from './components/LinkPhoneModal.js';
 import { QueuePane } from './components/QueuePane.js';
+import {
+  QueuePrebufferWorker,
+  type PrebufferMap,
+} from './components/QueuePrebufferWorker.js';
 import { SearchPane } from './components/SearchPane.js';
 import { StagePane } from './components/StagePane.js';
 import {
@@ -165,6 +169,8 @@ export function App() {
   const [showCrossfadeModal, setShowCrossfadeModal] = useState<boolean>(false);
   const [isCrossfading, setIsCrossfading] = useState<boolean>(false);
   const [preloadStatus, setPreloadStatus] = useState<PreloadStatus | null>(null);
+  const [prebufferMap, setPrebufferMap] = useState<PrebufferMap>({});
+  const preloadedArtworkUrlsRef = useRef<Set<string>>(new Set());
 
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [currentTime, setCurrentTime] = useState<number>(0);
@@ -231,20 +237,19 @@ export function App() {
     return queueState.items[adv.nextIndex] ?? null;
   }, [queueState.items, queueState.currentIndex, repeatMode]);
 
-  // Preload high-res artwork images for the next 5 queued tracks so Picture mode transitions never flash
+  // Preload high-res artwork images for every song in the queue so Picture mode transitions never flash
   useEffect(() => {
     if (queueState.items.length === 0) return;
-    const start = Math.max(0, queueState.currentIndex);
-    const upcoming = queueState.items.slice(start, start + 6);
-    for (const item of upcoming) {
+    for (const item of queueState.items) {
       for (const src of [item.artworkUrl, item.thumbnailUrl, item.videoThumbUrl]) {
-        if (src) {
+        if (src && !preloadedArtworkUrlsRef.current.has(src)) {
+          preloadedArtworkUrlsRef.current.add(src);
           const img = new Image();
           img.src = src;
         }
       }
     }
-  }, [queueState.items, queueState.currentIndex]);
+  }, [queueState.items]);
 
   const supportsDocumentPip =
     typeof window !== 'undefined' && 'documentPictureInPicture' in window;
@@ -1975,6 +1980,7 @@ export function App() {
                 crossfadeSessionControlEnabled={crossfade.sessionControlEnabled}
                 crossfadeSessionPaused={crossfadeSessionPaused}
                 preloadStatus={preloadStatus}
+                prebufferMap={prebufferMap}
                 onSelectTrack={handleSelectQueueTrack}
                 onRemoveItem={handleRemoveQueueItem}
                 onReorderItem={handleReorderQueueItem}
@@ -2077,6 +2083,7 @@ export function App() {
                 crossfadeSessionControlEnabled={crossfade.sessionControlEnabled}
                 crossfadeSessionPaused={crossfadeSessionPaused}
                 preloadStatus={preloadStatus}
+                prebufferMap={prebufferMap}
                 onSelectTrack={(i) => {
                   handleSelectQueueTrack(i);
                   setMobileTab('stage');
@@ -2210,6 +2217,15 @@ export function App() {
           )}
         </div>
       )}
+
+      {/* Sequential 10-second background pre-bufferer for every song in the queue */}
+      <QueuePrebufferWorker
+        enabled={crossfade.preloadNextTrack}
+        items={queueState.items}
+        currentIndex={queueState.currentIndex}
+        standbyPreloadStatus={preloadStatus}
+        onStatusMapChange={setPrebufferMap}
+      />
 
       {/* Crossfade Settings Modal */}
       <CrossfadeModal
