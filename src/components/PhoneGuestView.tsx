@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Disc3,
+  Eye,
+  EyeOff,
   Film,
   Link2,
   Loader2,
@@ -24,6 +26,7 @@ import {
   resolveUrlOrQuery,
   searchTracks,
 } from '../utils/api.js';
+import { MutedVideoPreview } from './MutedVideoPreview.js';
 
 type PhoneTab = 'music' | 'video' | 'link';
 
@@ -73,6 +76,7 @@ export function PhoneGuestView() {
   const [submittingId, setSubmittingId] = useState<string | null>(null);
   const [justAddedIds, setJustAddedIds] = useState<Set<string>>(new Set());
   const [addedReceipts, setAddedReceipts] = useState<AddedReceipt[]>([]);
+  const [previewVideoId, setPreviewVideoId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const searchAbortRef = useRef<AbortController | null>(null);
@@ -153,6 +157,7 @@ export function PhoneGuestView() {
     setShowSuggestions(false);
     setSearching(true);
     setSearchError(null);
+    setPreviewVideoId(null);
 
     try {
       // Also support pasting a direct YouTube / YT Music link right in the search box
@@ -313,6 +318,7 @@ export function PhoneGuestView() {
             type="button"
             onClick={() => {
               setTab('music');
+              setPreviewVideoId(null);
               if (query.trim() && lastSearched && lastSearched.mode !== 'music') {
                 void executeSearch(query, 'music');
               }
@@ -328,6 +334,7 @@ export function PhoneGuestView() {
             type="button"
             onClick={() => {
               setTab('video');
+              setPreviewVideoId(null);
               if (query.trim() && lastSearched && lastSearched.mode !== 'video') {
                 void executeSearch(query, 'video');
               }
@@ -341,7 +348,10 @@ export function PhoneGuestView() {
           </button>
           <button
             type="button"
-            onClick={() => setTab('link')}
+            onClick={() => {
+              setTab('link');
+              setPreviewVideoId(null);
+            }}
             className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-medium transition cursor-pointer ${
               tab === 'link' ? 'bg-rose-500 text-white shadow' : 'text-zinc-400'
             }`}
@@ -527,6 +537,11 @@ export function PhoneGuestView() {
                     disabled={!isConnected || submittingId === track.videoId}
                     added={justAddedIds.has(track.videoId)}
                     loading={submittingId === track.videoId}
+                    canPreview={tab === 'video'}
+                    isPreviewing={tab === 'video' && previewVideoId === track.videoId}
+                    onTogglePreview={() =>
+                      setPreviewVideoId((cur) => (cur === track.videoId ? null : track.videoId))
+                    }
                     onAdd={() => void handleAddTrack(track)}
                   />
                 ))}
@@ -570,52 +585,89 @@ function PhoneTrackCard({
   disabled,
   added,
   loading,
+  canPreview = false,
+  isPreviewing = false,
+  onTogglePreview,
   onAdd,
 }: {
   track: Track;
   disabled: boolean;
   added: boolean;
   loading: boolean;
+  canPreview?: boolean;
+  isPreviewing?: boolean;
+  onTogglePreview?: () => void;
   onAdd: () => void;
 }) {
   return (
-    <div className="flex items-center gap-3 rounded-xl bg-white/[0.04] border border-white/[0.08] p-2.5">
-      <img
-        src={track.thumbnailUrl}
-        alt={track.title}
-        className="w-12 h-12 rounded-lg object-cover bg-zinc-900 shrink-0"
-      />
-      <div className="min-w-0 flex-1">
-        <div className="text-sm font-medium text-white truncate">{track.title}</div>
-        <div className="text-xs text-zinc-400 truncate">
-          {track.artist}
-          {track.durationText !== '0:00' ? ` • ${track.durationText}` : ''}
-        </div>
-      </div>
-      <button
-        type="button"
-        disabled={disabled}
-        onClick={onAdd}
-        className={`inline-flex items-center gap-1 rounded-xl px-3 py-2 text-xs font-semibold transition shrink-0 cursor-pointer disabled:opacity-50 ${
-          added
-            ? 'bg-emerald-500 text-white'
-            : 'bg-rose-500 hover:bg-rose-400 text-white'
+    <div>
+      <div
+        className={`flex items-center gap-3 rounded-xl border p-2.5 transition ${
+          isPreviewing
+            ? 'bg-amber-500/10 border-amber-400/35'
+            : 'bg-white/[0.04] border-white/[0.08]'
         }`}
       >
-        {loading ? (
-          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-        ) : added ? (
-          <>
-            <Check className="w-3.5 h-3.5" />
-            <span>Added</span>
-          </>
-        ) : (
-          <>
-            <Plus className="w-3.5 h-3.5" />
-            <span>Add</span>
-          </>
+        <img
+          src={track.thumbnailUrl}
+          alt={track.title}
+          className="w-12 h-12 rounded-lg object-cover bg-zinc-900 shrink-0"
+        />
+        <div className="min-w-0 flex-1">
+          <div className="text-sm font-medium text-white truncate">{track.title}</div>
+          <div className="text-xs text-zinc-400 truncate">
+            {track.artist}
+            {track.durationText !== '0:00' ? ` • ${track.durationText}` : ''}
+          </div>
+        </div>
+        {canPreview && onTogglePreview && (
+          <button
+            type="button"
+            onClick={onTogglePreview}
+            aria-label={isPreviewing ? 'Close silent preview' : 'Preview video without sound'}
+            title={isPreviewing ? 'Close silent preview' : 'Preview video without sound'}
+            className={`inline-flex items-center justify-center rounded-xl border p-2 transition shrink-0 cursor-pointer ${
+              isPreviewing
+                ? 'bg-amber-500/20 border-amber-400/45 text-amber-200'
+                : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/10 text-zinc-300'
+            }`}
+          >
+            {isPreviewing ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+          </button>
         )}
-      </button>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={onAdd}
+          className={`inline-flex items-center gap-1 rounded-xl px-3 py-2 text-xs font-semibold transition shrink-0 cursor-pointer disabled:opacity-50 ${
+            added
+              ? 'bg-emerald-500 text-white'
+              : 'bg-rose-500 hover:bg-rose-400 text-white'
+          }`}
+        >
+          {loading ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          ) : added ? (
+            <>
+              <Check className="w-3.5 h-3.5" />
+              <span>Added</span>
+            </>
+          ) : (
+            <>
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add</span>
+            </>
+          )}
+        </button>
+      </div>
+
+      {canPreview && isPreviewing && onTogglePreview && (
+        <MutedVideoPreview
+          videoId={track.videoId}
+          title={track.title}
+          onClose={onTogglePreview}
+        />
+      )}
     </div>
   );
 }

@@ -69,9 +69,10 @@ export function SearchPane({
     null
   );
 
-  // Multi-select state for building custom queues fast
+  // Multi-select & silent video preview state
   const [multiSelect, setMultiSelect] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [previewVideoId, setPreviewVideoId] = useState<string | null>(null);
 
   // Paste URL / Batch state
   const [pasteInput, setPasteInput] = useState('');
@@ -114,6 +115,7 @@ export function SearchPane({
     setLoading(true);
     setError(null);
     setSelectedIds(new Set());
+    setPreviewVideoId(null);
 
     try {
       const data = await searchTracks(clean, searchMode, ctrl.signal);
@@ -133,6 +135,7 @@ export function SearchPane({
     setTab(nextTab);
     setMultiSelect(false);
     setSelectedIds(new Set());
+    setPreviewVideoId(null);
     if (
       (nextTab === 'music' || nextTab === 'video') &&
       query.trim() &&
@@ -574,8 +577,16 @@ export function SearchPane({
                     track={track}
                     multiSelect={multiSelect}
                     isSelected={selectedIds.has(track.videoId)}
+                    canPreview={tab === 'video'}
+                    isPreviewing={tab === 'video' && previewVideoId === track.videoId}
                     onToggleSelect={toggleSelectTrack}
-                    onPlayNow={onPlayNow}
+                    onTogglePreview={(t) =>
+                      setPreviewVideoId((cur) => (cur === t.videoId ? null : t.videoId))
+                    }
+                    onPlayNow={(t) => {
+                      setPreviewVideoId(null);
+                      onPlayNow(t);
+                    }}
                     onPlayNext={onPlayNext}
                     onAddToQueue={onAddToQueue}
                   />
