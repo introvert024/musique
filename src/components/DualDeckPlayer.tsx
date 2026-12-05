@@ -8,13 +8,14 @@ import {
   evaluateBufferProgress,
   TARGET_PREBUFFER_SECONDS,
 } from '../../shared/queuePrebuffer.js';
-import type { MediaViewMode, Track } from '../../shared/types.js';
+import type { LyricsResponse, MediaViewMode, Track } from '../../shared/types.js';
 import {
   describeYTError,
   loadYouTubeIframeApi,
   type YTPlayerInstance,
 } from '../utils/ytApiLoader.js';
 import { ArtworkDisplay } from './ArtworkDisplay.js';
+import { LyricsCaptionOverlay, LyricsStageView } from './LyricsPresentation.js';
 
 export interface DualDeckTarget {
   track: Track;
@@ -43,6 +44,13 @@ interface DualDeckPlayerProps {
   pureArtwork?: boolean;
   artworkVariant?: 'cover' | 'video-still';
   onToggleArtworkVariant?: () => void;
+  playbackTime?: number;
+  playbackDuration?: number;
+  captionsEnabled?: boolean;
+  lyricsData?: LyricsResponse | null;
+  lyricsLoading?: boolean;
+  onSeek?: (seconds: number) => void;
+  onSwitchMediaView?: (mode: MediaViewMode) => void;
   seekRequest?: { seconds: number; nonce: number } | null;
   onTimeUpdate?: (currentTime: number, duration: number) => void;
   onPlayStateChange?: (playing: boolean) => void;
@@ -69,6 +77,13 @@ export function DualDeckPlayer({
   pureArtwork = false,
   artworkVariant = 'cover',
   onToggleArtworkVariant,
+  playbackTime = 0,
+  playbackDuration = 0,
+  captionsEnabled = true,
+  lyricsData = null,
+  lyricsLoading = false,
+  onSeek,
+  onSwitchMediaView,
   seekRequest,
   onTimeUpdate,
   onPlayStateChange,
@@ -935,6 +950,39 @@ export function DualDeckPlayer({
             </div>
           );
         })}
+
+      {/* Synchronized Kinetic Lyrics Presentation Mode */}
+      {mediaView === 'lyrics' && target?.track && (
+        <div className="absolute inset-0 z-30">
+          <LyricsStageView
+            track={deckTracks[activeDeck] ?? target.track}
+            lyrics={lyricsData}
+            loading={lyricsLoading}
+            currentTime={playbackTime}
+            duration={playbackDuration}
+            isPlaying={isPlaying}
+            compact={compactArtwork}
+            pure={pureArtwork}
+            onSeek={onSeek}
+            onSwitchMediaView={onSwitchMediaView}
+          />
+        </div>
+      )}
+
+      {/* Default YouTube Caption / Lyric Overlay over Video or Picture */}
+      {captionsEnabled &&
+        mediaView !== 'lyrics' &&
+        target?.track &&
+        lyricsData &&
+        lyricsData.lines.length > 0 && (
+          <LyricsCaptionOverlay
+            lyrics={lyricsData}
+            currentTime={playbackTime}
+            duration={playbackDuration || target.track.durationSeconds}
+            compact={compactArtwork}
+            pure={pureArtwork}
+          />
+        )}
     </div>
   );
 }

@@ -53,6 +53,7 @@ import {
 } from './components/QueuePrebufferWorker.js';
 import { SearchPane } from './components/SearchPane.js';
 import { StagePane } from './components/StagePane.js';
+import { useTrackLyrics } from './hooks/useTrackLyrics.js';
 import {
   ApiRequestError,
   createRemoteSession,
@@ -150,6 +151,9 @@ export function App() {
   );
 
   const [mediaView, setMediaView] = useState<MediaViewMode>(initialSettings.mediaView);
+  const [captionsEnabled, setCaptionsEnabled] = useState<boolean>(
+    initialSettings.captionsEnabled
+  );
   const [artworkVariant, setArtworkVariant] = useState<'cover' | 'video-still'>('cover');
   const [displayTarget, setDisplayTarget] = useState<DisplayTarget>('stage');
   const [dedicatedAudioMode, setDedicatedAudioMode] = useState<DedicatedAudioMode>(
@@ -227,6 +231,8 @@ export function App() {
       ? queueState.items[queueState.currentIndex]
       : null;
 
+  const { lyrics: currentLyrics, loading: lyricsLoading } = useTrackLyrics(currentTrack);
+
   const nextUpTrack: QueueItem | null = useMemo(() => {
     const adv = advanceTrack(
       queueState.items.length,
@@ -265,6 +271,7 @@ export function App() {
     volume,
     muted,
     mediaView,
+    captionsEnabled,
     displayTarget,
     dedicatedAudioMode,
     repeatMode,
@@ -283,6 +290,7 @@ export function App() {
     volume,
     muted,
     mediaView,
+    captionsEnabled,
     displayTarget,
     dedicatedAudioMode,
     repeatMode,
@@ -316,6 +324,7 @@ export function App() {
   useEffect(() => {
     saveSettings({
       mediaView,
+      captionsEnabled,
       repeatMode,
       volume,
       muted,
@@ -326,6 +335,7 @@ export function App() {
     });
   }, [
     mediaView,
+    captionsEnabled,
     repeatMode,
     volume,
     muted,
@@ -395,6 +405,7 @@ export function App() {
         volume: s.volume,
         muted: s.muted,
         mediaView: s.mediaView,
+        captionsEnabled: s.captionsEnabled,
         displayTarget: s.displayTarget,
         dedicatedAudioMode: s.dedicatedAudioMode,
         repeatMode: s.repeatMode,
@@ -619,7 +630,11 @@ export function App() {
           setVolume(msg.volume);
           break;
         case 'CMD_TOGGLE_MEDIA_VIEW':
-          setMediaView((curr) => msg.mode ?? (curr === 'video' ? 'picture' : 'video'));
+          setMediaView(
+            (curr) =>
+              msg.mode ??
+              (curr === 'video' ? 'picture' : curr === 'picture' ? 'lyrics' : 'video')
+          );
           break;
         case 'CMD_SET_AUDIO_MODE':
           setDedicatedAudioMode(msg.mode);
@@ -658,6 +673,7 @@ export function App() {
     volume,
     muted,
     mediaView,
+    captionsEnabled,
     displayTarget,
     dedicatedAudioMode,
     repeatMode,
@@ -1521,7 +1537,11 @@ export function App() {
       } else if (e.key.toLowerCase() === 'm') {
         setMuted((m) => !m);
       } else if (e.key.toLowerCase() === 'v') {
-        setMediaView((v) => (v === 'video' ? 'picture' : 'video'));
+        setMediaView((v) =>
+          v === 'video' ? 'picture' : v === 'picture' ? 'lyrics' : 'video'
+        );
+      } else if (e.key.toLowerCase() === 'c') {
+        setCaptionsEnabled((c) => !c);
       } else if (e.code === 'ArrowRight' && latestStateRef.current.currentTrack) {
         handleSeek(latestStateRef.current.currentTime + 5);
       } else if (e.code === 'ArrowLeft' && latestStateRef.current.currentTrack) {
@@ -1793,7 +1813,11 @@ export function App() {
             <span>
               Mode:{' '}
               <strong className="text-zinc-200">
-                {mediaView === 'video' ? 'Video' : 'Picture'}
+                {mediaView === 'video'
+                  ? 'Video'
+                  : mediaView === 'lyrics'
+                    ? 'Lyrics'
+                    : 'Picture'}
               </strong>
             </span>
             {(leftWidthPct !== 30 || rightWidthPct !== 28) && (
@@ -1912,6 +1936,10 @@ export function App() {
                 volume={volume}
                 muted={muted}
                 mediaView={mediaView}
+                captionsEnabled={captionsEnabled}
+                hasLyrics={Boolean(currentLyrics?.lines.length)}
+                lyricsSynced={Boolean(currentLyrics?.synced)}
+                lyricsLoading={lyricsLoading}
                 displayTarget={displayTarget}
                 dedicatedAudioMode={dedicatedAudioMode}
                 repeatMode={repeatMode}
@@ -1936,6 +1964,7 @@ export function App() {
                 }}
                 onToggleMute={() => setMuted((m) => !m)}
                 onMediaViewChange={setMediaView}
+                onToggleCaptions={() => setCaptionsEnabled((c) => !c)}
                 onDisplayTargetChange={handleDisplayTargetChange}
                 onDedicatedAudioModeChange={handleDedicatedAudioModeChange}
                 onCycleRepeat={handleCycleRepeat}
@@ -2027,6 +2056,10 @@ export function App() {
                 volume={volume}
                 muted={muted}
                 mediaView={mediaView}
+                captionsEnabled={captionsEnabled}
+                hasLyrics={Boolean(currentLyrics?.lines.length)}
+                lyricsSynced={Boolean(currentLyrics?.synced)}
+                lyricsLoading={lyricsLoading}
                 displayTarget={displayTarget}
                 dedicatedAudioMode={dedicatedAudioMode}
                 repeatMode={repeatMode}
@@ -2051,6 +2084,7 @@ export function App() {
                 }}
                 onToggleMute={() => setMuted((m) => !m)}
                 onMediaViewChange={setMediaView}
+                onToggleCaptions={() => setCaptionsEnabled((c) => !c)}
                 onDisplayTargetChange={handleDisplayTargetChange}
                 onDedicatedAudioModeChange={handleDedicatedAudioModeChange}
                 onCycleRepeat={handleCycleRepeat}
@@ -2140,6 +2174,13 @@ export function App() {
               volume={volume}
               muted={muted}
               mediaView={mediaView}
+              captionsEnabled={captionsEnabled}
+              lyricsData={currentLyrics}
+              lyricsLoading={lyricsLoading}
+              playbackTime={currentTime}
+              playbackDuration={duration}
+              onSeek={handleSeek}
+              onSwitchMediaView={setMediaView}
               crossfade={crossfade}
               crossfadeSessionPaused={crossfadeSessionPaused}
               compactArtwork={isPopoutVisible && !isPopoutFullscreen}

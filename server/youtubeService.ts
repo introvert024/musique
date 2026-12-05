@@ -1,7 +1,10 @@
 import YTMusic, { type PlaylistDetailed, type SongDetailed, type VideoDetailed } from 'ytmusic-api';
 import yts from 'yt-search';
+import { cleanSongSearchTitle, titlesShareWords } from '../shared/lyrics.js';
 import { formatDuration, getVideoThumbnailUrls, parseYouTubeInput } from '../shared/url.js';
 import type {
+  LyricLine,
+  LyricsResponse,
   PlaylistSearchResponse,
   ResolveResponse,
   SearchResponse,
@@ -92,6 +95,7 @@ function mapYtmVideoToTrack(video: VideoDetailed): Track {
 export class YouTubeService {
   private ytmusic: YTMusic | null = null;
   private initPromise: Promise<YTMusic> | null = null;
+  private lyricsCache = new Map<string, { data: LyricsResponse; cachedAt: number }>();
 
   private async getClient(): Promise<YTMusic> {
     if (this.ytmusic) return this.ytmusic;
@@ -480,6 +484,130 @@ export class YouTubeService {
     } catch {
       return [];
     }
+  }
+
+  private async fetchDirectLyricsLines(
+    client: YTMusic,
+    targetVideoId: string
+  ): Promise<{ synced: boolean; lines: LyricLine[] } | null> {
+    try {
+      const timed = await client.getTimedLyrics(targetVideoId);
+      if (Array.isArray(timed) && timed.length > 0) {
+        const cleaned = timed
+          .filter((l) => typeof l.text === 'string' && l.text.trim().length > 0)
+          .map((l) => ({
+            text: l.text.trim(),
+            startMs:
+              typeof l.startTime === 'number' && Number.isFinite(l.startTime)
+                ? l.startTime
+                : null,
+            endMs:
+              typeof l.endTime === 'number' && Number.isFinite(l.endTime)
+                ? l.endTime
+                : null,
+          }));
+        if (cleaned.length > 0) {
+          const hasTimestamps = cleaned.some((l) => l.startMs !== null);
+          return { synced: hasTimestamps, lines: cleaned };
+        }
+      }
+    } catch {
+      // Fall through to plain lyrics lookup
+    }
+
+    try {
+      const plain = await client.getLyrics(targetVideoId);
+      if (Array.isArray(plain) && plain.length > 0) {
+        const lines: LyricLine[] = plain
+          .filter((line) => typeof line === 'string' && line.trim().length > 0)
+          .map((line) => ({ text: line.trim(), startMs: null, endMs: null }));
+        if (lines.length > 0) {
+          return { synced: false, lines };
+        }
+      }
+    } catch {
+      // No direct lyrics
+    }
+
+    return null;
+  }
+
+  async getTrackLyrics(params: {
+    videoId: string;
+    title?: string;
+    artist?: string;
+    durationSeconds?: number;
+  }): Promise<LyricsResponse> {
+    const videoId = params.videoId.trim();
+    const cacheKey = `${videoId}:${params.title?.trim() || ''}`;
+    const cached = this.lyricsCache.get(cacheKey);
+    if (cached && Date.now() - cached.cachedAt < 30 * 60_000) {
+      return cached.data;
+    }
+
+    const remember = (result: LyricsResponse): LyricsResponse => {
+      if (this.lyricsCache.size > 200) {
+        const firstKey = this.lyricsCache.keys().next().value;
+        if (firstKey) this.lyricsCache.delete(firstKey);
+      }
+      this.lyricsCache.set(cacheKey, { data: result, cachedAt: Date.now() });
+      return result;
+    };
+
+    try {
+      const client = await this.getClient();
+
+      // 1. Direct YT Music lyric lookup (works for songs and many official music videos)
+      const direct = await this.fetchDirectLyricsLines(client, videoId);
+      if (direct) {
+        return remember({
+          videoId,
+          synced: direct.synced,
+          source: direct.synced ? 'ytmusic-timed' : 'ytmusic-static',
+          lines: direct.lines,
+        });
+      }
+
+      // 2. Fallback for YouTube Music Videos: look up corresponding song on YT Music
+      const cleanTitle = params.title ? cleanSongSearchTitle(params.title) : '';
+      if (cleanTitle) {
+        const searchQuery = params.artist
+          ? `${cleanTitle} ${params.artist}`.trim()
+          : cleanTitle;
+        const songs = await client.searchSongs(searchQuery, { limit: 3 });
+        for (const song of songs) {
+          if (!song.videoId || song.videoId === videoId) continue;
+          if (!titlesShareWords(cleanTitle, song.name)) continue;
+
+          const matched = await this.fetchDirectLyricsLines(client, song.videoId);
+          if (!matched) continue;
+
+          // Keep timestamps only when song and video durations align closely (within 8s)
+          const durA = params.durationSeconds ?? 0;
+          const durB = song.duration ?? 0;
+          const durationsMatch =
+            durA > 0 && durB > 0 ? Math.abs(durA - durB) <= 8 : false;
+
+          return remember({
+            videoId,
+            synced: matched.synced && durationsMatch,
+            source: 'ytmusic-matched',
+            lines: durationsMatch
+              ? matched.lines
+              : matched.lines.map((l) => ({ ...l, startMs: null, endMs: null })),
+          });
+        }
+      }
+    } catch {
+      // Return none cleanly
+    }
+
+    return remember({
+      videoId,
+      synced: false,
+      source: 'none',
+      lines: [],
+    });
   }
 }
 

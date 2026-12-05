@@ -25,6 +25,7 @@ const STORAGE_KEYS = {
 
 export interface PersistedSettings {
   mediaView: MediaViewMode;
+  captionsEnabled: boolean;
   repeatMode: RepeatMode;
   volume: number;
   muted: boolean;
@@ -36,6 +37,7 @@ export interface PersistedSettings {
 
 export const DEFAULT_SETTINGS: PersistedSettings = {
   mediaView: 'video',
+  captionsEnabled: true,
   repeatMode: 'off',
   volume: 85,
   muted: false,
@@ -116,6 +118,10 @@ export function loadSettings(): PersistedSettings {
   const merged: PersistedSettings = {
     ...DEFAULT_SETTINGS,
     ...parsed,
+    captionsEnabled:
+      typeof parsed.captionsEnabled === 'boolean'
+        ? parsed.captionsEnabled
+        : DEFAULT_SETTINGS.captionsEnabled,
     crossfade: {
       ...DEFAULT_CROSSFADE_SETTINGS,
       ...(parsed.crossfade || {}),

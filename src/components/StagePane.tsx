@@ -18,6 +18,7 @@ import {
   RotateCcw,
   SkipBack,
   SkipForward,
+  Subtitles,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -41,6 +42,10 @@ interface StagePaneProps {
   volume: number;
   muted: boolean;
   mediaView: MediaViewMode;
+  captionsEnabled: boolean;
+  hasLyrics: boolean;
+  lyricsSynced?: boolean;
+  lyricsLoading?: boolean;
   displayTarget: DisplayTarget;
   dedicatedAudioMode: DedicatedAudioMode;
   repeatMode: RepeatMode;
@@ -59,6 +64,7 @@ interface StagePaneProps {
   onVolumeChange: (volume: number) => void;
   onToggleMute: () => void;
   onMediaViewChange: (mode: MediaViewMode) => void;
+  onToggleCaptions: () => void;
   onDisplayTargetChange: (target: DisplayTarget) => void;
   onDedicatedAudioModeChange: (mode: DedicatedAudioMode) => void;
   onCycleRepeat: () => void;
@@ -78,6 +84,10 @@ export function StagePane({
   volume,
   muted,
   mediaView,
+  captionsEnabled,
+  hasLyrics,
+  lyricsSynced = false,
+  lyricsLoading = false,
   displayTarget,
   dedicatedAudioMode,
   repeatMode,
@@ -96,6 +106,7 @@ export function StagePane({
   onVolumeChange,
   onToggleMute,
   onMediaViewChange,
+  onToggleCaptions,
   onDisplayTargetChange,
   onDedicatedAudioModeChange,
   onCycleRepeat,
@@ -128,31 +139,98 @@ export function StagePane({
 
       {/* Top Stage Controls: Media Mode (Video vs Picture) & Display Targets */}
       <div className="relative z-10 px-4 pt-3.5 pb-3 border-b border-white/[0.07] flex flex-wrap items-center justify-between gap-2.5 shrink-0 bg-black/25 backdrop-blur-md">
-        {/* 2 Media Ways: Video vs Picture (YouTube / YT Music) */}
-        <div className="inline-flex items-center p-1 rounded-xl bg-white/[0.05] border border-white/[0.08]">
+        {/* 3 Stage Views: Video / Picture / Lyrics Presentation + Default Caption Overlay */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div className="inline-flex items-center p-1 rounded-xl bg-white/[0.05] border border-white/[0.08]">
+            <button
+              type="button"
+              onClick={() => onMediaViewChange('video')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                mediaView === 'video'
+                  ? 'bg-rose-500 text-white shadow-sm'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <Film className="w-3.5 h-3.5" />
+              <span>Video</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onMediaViewChange('picture')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                mediaView === 'picture'
+                  ? 'bg-rose-500 text-white shadow-sm'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <ImageIcon className="w-3.5 h-3.5" />
+              <span>Picture</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onMediaViewChange('lyrics')}
+              title="Full stage lyric presentation"
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                mediaView === 'lyrics'
+                  ? 'bg-rose-500 text-white shadow-sm'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <Subtitles className="w-3.5 h-3.5" />
+              <span>Lyrics</span>
+              {hasLyrics && (
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    mediaView === 'lyrics'
+                      ? 'bg-white'
+                      : lyricsSynced
+                        ? 'bg-emerald-400'
+                        : 'bg-rose-300'
+                  }`}
+                />
+              )}
+            </button>
+          </div>
+
           <button
             type="button"
-            onClick={() => onMediaViewChange('video')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
-              mediaView === 'video'
-                ? 'bg-rose-500 text-white shadow-sm'
-                : 'text-zinc-400 hover:text-zinc-200'
+            onClick={onToggleCaptions}
+            title={
+              captionsEnabled
+                ? lyricsLoading
+                  ? 'Checking YouTube for captions/lyrics...'
+                  : hasLyrics
+                    ? 'Caption / lyric overlay ON (click to hide over Video/Picture)'
+                    : 'Captions ON — will appear automatically when a track has YouTube lyrics'
+                : 'Turn ON automatic YouTube caption/lyric overlay'
+            }
+            className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-medium border transition cursor-pointer ${
+              captionsEnabled
+                ? hasLyrics
+                  ? 'bg-rose-500/20 border-rose-400/45 text-rose-100'
+                  : 'bg-white/[0.08] border-white/20 text-zinc-200'
+                : 'bg-white/[0.03] hover:bg-white/[0.07] border-white/10 text-zinc-500 hover:text-zinc-300'
             }`}
           >
-            <Film className="w-3.5 h-3.5" />
-            <span>Video</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onMediaViewChange('picture')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
-              mediaView === 'picture'
-                ? 'bg-rose-500 text-white shadow-sm'
-                : 'text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            <ImageIcon className="w-3.5 h-3.5" />
-            <span>Picture</span>
+            <Subtitles
+              className={`w-3.5 h-3.5 ${
+                captionsEnabled
+                  ? hasLyrics
+                    ? 'text-rose-400'
+                    : 'text-zinc-300'
+                  : 'text-zinc-500'
+              }`}
+            />
+            <span className="hidden sm:inline">Captions</span>
+            {captionsEnabled && (
+              <span
+                className={`text-[10px] font-bold uppercase ${
+                  hasLyrics ? 'text-emerald-300' : 'text-zinc-400'
+                }`}
+              >
+                On
+              </span>
+            )}
           </button>
         </div>
 

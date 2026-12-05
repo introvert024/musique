@@ -1,5 +1,6 @@
 import { getVideoThumbnailUrls, parseYouTubeInput } from '../../shared/url.js';
 import type {
+  LyricsResponse,
   PlaylistSearchResponse,
   RemoteEnqueueResponse,
   RemoteInboxResponse,
@@ -236,6 +237,23 @@ export async function fetchRemoteGuestStatus(
     throw await readErrorJson(res, 'Phone link session unavailable');
   }
   return (await res.json()) as RemoteSessionStatus;
+}
+
+export async function fetchTrackLyrics(
+  track: Pick<Track, 'videoId' | 'title' | 'artist' | 'durationSeconds'>,
+  signal?: AbortSignal
+): Promise<LyricsResponse> {
+  const params = new URLSearchParams({
+    videoId: track.videoId,
+    title: track.title,
+    artist: track.artist,
+    duration: String(track.durationSeconds || 0),
+  });
+  const res = await fetch(`/api/lyrics?${params.toString()}`, { signal });
+  if (!res.ok) {
+    return { videoId: track.videoId, synced: false, source: 'none', lines: [] };
+  }
+  return (await res.json()) as LyricsResponse;
 }
 
 export async function enqueueRemoteTrack(

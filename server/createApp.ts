@@ -104,6 +104,36 @@ export function createApp() {
     res.json({ suggestions });
   });
 
+  app.get('/api/lyrics', async (req, res) => {
+    const videoId = typeof req.query.videoId === 'string' ? req.query.videoId.trim() : '';
+    if (!videoId) {
+      res.status(400).json({ error: 'Missing videoId parameter' });
+      return;
+    }
+
+    const title = typeof req.query.title === 'string' ? req.query.title : undefined;
+    const artist = typeof req.query.artist === 'string' ? req.query.artist : undefined;
+    const durationRaw = Number(req.query.duration || 0);
+
+    try {
+      const data = await youtubeService.getTrackLyrics({
+        videoId,
+        title,
+        artist,
+        durationSeconds: Number.isFinite(durationRaw) ? durationRaw : 0,
+      });
+      metric('youtube.lyrics', 1, {
+        outcome: data.lines.length > 0 ? 'hit' : 'miss',
+        source: data.source,
+      });
+      res.json(data);
+    } catch (err) {
+      metric('youtube.lyrics', 1, { outcome: 'error' });
+      const message = err instanceof Error ? err.message : 'Lyrics lookup failed';
+      res.status(500).json({ error: message });
+    }
+  });
+
   app.get('/api/resolve', async (req, res) => {
     const input = typeof req.query.input === 'string' ? req.query.input : '';
     const includePlaylist = req.query.playlist === '1' || req.query.playlist === 'true';

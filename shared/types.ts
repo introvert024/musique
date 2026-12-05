@@ -20,8 +20,21 @@ export interface QueueItem extends Track {
   addedAt: number;
 }
 
-export type MediaViewMode = 'video' | 'picture';
+export type MediaViewMode = 'video' | 'picture' | 'lyrics';
 export type DisplayTarget = 'stage' | 'popout' | 'pip' | 'dedicated';
+
+export interface LyricLine {
+  text: string;
+  startMs: number | null;
+  endMs: number | null;
+}
+
+export interface LyricsResponse {
+  videoId: string;
+  synced: boolean;
+  source: 'ytmusic-timed' | 'ytmusic-static' | 'ytmusic-matched' | 'none';
+  lines: LyricLine[];
+}
 export type DedicatedAudioMode = 'transfer' | 'keep-main';
 export type RepeatMode = 'off' | 'all' | 'one';
 
@@ -84,6 +97,7 @@ export interface SyncPlaybackSnapshot {
   volume: number;
   muted: boolean;
   mediaView: MediaViewMode;
+  captionsEnabled?: boolean;
   displayTarget: DisplayTarget;
   dedicatedAudioMode: DedicatedAudioMode;
   repeatMode: RepeatMode;

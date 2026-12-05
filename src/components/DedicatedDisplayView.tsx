@@ -11,6 +11,7 @@ import {
   createSyncSenderId,
   loadSyncSnapshot,
 } from '../utils/sync.js';
+import { useTrackLyrics } from '../hooks/useTrackLyrics.js';
 import { DualDeckPlayer, type DualDeckTarget } from './DualDeckPlayer.js';
 
 export function DedicatedDisplayView() {
@@ -148,8 +149,10 @@ export function DedicatedDisplayView() {
 
   const track = snapshot?.currentTrack ?? null;
   const mediaView: MediaViewMode = snapshot?.mediaView ?? 'video';
+  const captionsEnabled = snapshot?.captionsEnabled ?? true;
   const audioMode: DedicatedAudioMode = snapshot?.dedicatedAudioMode ?? 'keep-main';
   const isTransferMode = audioMode === 'transfer';
+  const { lyrics: lyricsData, loading: lyricsLoading } = useTrackLyrics(track);
 
   const deckTarget: DualDeckTarget | null = useMemo(() => {
     if (!track) return null;
@@ -175,6 +178,11 @@ export function DedicatedDisplayView() {
           volume={snapshot?.volume ?? 85}
           muted={!isTransferMode || Boolean(snapshot?.muted)}
           mediaView={mediaView}
+          captionsEnabled={captionsEnabled}
+          lyricsData={lyricsData}
+          lyricsLoading={lyricsLoading}
+          playbackTime={localTime}
+          playbackDuration={snapshot?.duration ?? track?.durationSeconds ?? 0}
           crossfade={snapshot?.crossfade ?? DEFAULT_CROSSFADE_SETTINGS}
           crossfadeSessionPaused={Boolean(snapshot?.crossfadeSessionPaused)}
           hideControls
