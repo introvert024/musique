@@ -11,6 +11,7 @@ interface YouTubeEmbedProps {
   isPlaying: boolean;
   volume: number;
   muted: boolean;
+  hideControls?: boolean;
   seekRequest?: { seconds: number; nonce: number } | null;
   resumeTime?: number;
   className?: string;
@@ -26,6 +27,7 @@ export function YouTubeEmbed({
   isPlaying,
   volume,
   muted,
+  hideControls = false,
   seekRequest,
   resumeTime = 0,
   className = '',
@@ -75,7 +77,7 @@ export function YouTubeEmbed({
           videoId: initial.active && initial.videoId ? initial.videoId : undefined,
           playerVars: {
             autoplay: initial.active && initial.isPlaying ? 1 : 0,
-            controls: 1,
+            controls: hideControls ? 0 : 1,
             rel: 0,
             modestbranding: 1,
             playsinline: 1,

@@ -6,6 +6,7 @@ interface ArtworkDisplayProps {
   track: Track;
   isPlaying: boolean;
   compact?: boolean;
+  pure?: boolean;
   artworkVariant?: 'cover' | 'video-still';
   onToggleArtworkVariant?: () => void;
 }
@@ -14,6 +15,7 @@ export function ArtworkDisplay({
   track,
   isPlaying,
   compact = false,
+  pure = false,
   artworkVariant = 'cover',
   onToggleArtworkVariant,
 }: ArtworkDisplayProps) {
@@ -49,7 +51,7 @@ export function ArtworkDisplay({
       <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/45 to-black/60" />
 
       {/* Artwork variant badge (YT Music Cover vs YT Video Still) */}
-      {!compact && onToggleArtworkVariant && (
+      {!compact && !pure && onToggleArtworkVariant && (
         <button
           type="button"
           onClick={onToggleArtworkVariant}
@@ -66,7 +68,7 @@ export function ArtworkDisplay({
       {/* Centered album / video picture frame */}
       <div
         className={`relative z-10 flex flex-col items-center justify-center ${
-          compact ? 'p-3 gap-2' : 'p-6 gap-4 max-w-[85%]'
+          compact ? 'p-3 gap-2' : pure ? 'p-6' : 'p-6 gap-4 max-w-[85%]'
         }`}
       >
         <div
@@ -76,10 +78,14 @@ export function ArtworkDisplay({
             artworkVariant === 'video-still'
               ? compact
                 ? 'w-44 aspect-video'
-                : 'w-[min(420px,70vw)] aspect-video'
+                : pure
+                  ? 'w-[min(82vw,1120px)] aspect-video'
+                  : 'w-[min(420px,70vw)] aspect-video'
               : compact
                 ? 'w-32 h-32'
-                : 'w-[min(280px,42vh)] aspect-square'
+                : pure
+                  ? 'w-[min(72vh,72vw)] aspect-square'
+                  : 'w-[min(280px,42vh)] aspect-square'
           }`}
         >
           <img
@@ -89,8 +95,8 @@ export function ArtworkDisplay({
             className="w-full h-full object-cover"
           />
 
-          {/* Subtle animated equalizer when playing */}
-          {isPlaying && (
+          {/* Subtle animated equalizer when playing (hidden in pure/compact modes) */}
+          {isPlaying && !compact && !pure && (
             <div className="absolute bottom-2.5 right-2.5 flex items-end gap-0.5 rounded-full bg-black/65 px-2 py-1.5 backdrop-blur-md">
               <span className="w-0.5 h-3 bg-rose-400 rounded-full origin-bottom eq-bar-1" />
               <span className="w-0.5 h-3 bg-rose-400 rounded-full origin-bottom eq-bar-2" />
@@ -100,7 +106,7 @@ export function ArtworkDisplay({
           )}
         </div>
 
-        {!compact && (
+        {!compact && !pure && (
           <div className="text-center max-w-md px-2">
             <h3 className="font-display text-lg sm:text-xl font-bold text-white line-clamp-1">
               {track.title}

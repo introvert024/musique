@@ -1,19 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Film,
-  GripHorizontal,
-  Image as ImageIcon,
   Layers,
   ListMusic,
   Lock,
-  Maximize2,
   Music,
-  Pause,
-  Play,
   Search,
-  SkipBack,
-  SkipForward,
-  X,
 } from 'lucide-react';
 import {
   advanceTrack,
@@ -129,12 +120,12 @@ export function App() {
   );
   const [mobileTab, setMobileTab] = useState<'search' | 'stage' | 'queue'>('stage');
 
-  // Floating in-app popout geometry
+  // Floating in-app popout geometry (pure 16:9 video/picture without UI bars)
   const [popoutRect, setPopoutRect] = useState<BoxRect>(() => ({
     left: typeof window !== 'undefined' ? Math.max(24, window.innerWidth - 420) : 600,
-    top: typeof window !== 'undefined' ? Math.max(76, window.innerHeight - 310) : 400,
-    width: 390,
-    height: 245,
+    top: typeof window !== 'undefined' ? Math.max(76, window.innerHeight - 280) : 400,
+    width: 396,
+    height: 224,
   }));
 
   // Stage DOM measurement for zero-reload stage <-> popout transition
@@ -542,24 +533,9 @@ export function App() {
       setDisplayTarget('pip');
 
       pipWin.document.body.style.margin = '0';
-      pipWin.document.body.style.background = '#07070b';
-      pipWin.document.body.style.color = '#f4f4f5';
-      pipWin.document.body.style.fontFamily = 'Inter, system-ui, sans-serif';
+      pipWin.document.body.style.background = '#000';
       pipWin.document.body.style.overflow = 'hidden';
-      pipWin.document.body.innerHTML = `
-        <div style="display:flex;flex-direction:column;width:100vw;height:100vh;background:#07070b;">
-          <div style="display:flex;align-items:center;justify-content:space-between;padding:6px 10px;background:#11111a;border-bottom:1px solid rgba(255,255,255,0.08);font-size:12px;">
-            <span id="pip-title" style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:75%;">${s.currentTrack.title.replace(/</g, '&lt;')}</span>
-            <button id="pip-dock" style="background:#f43f5e;color:#fff;border:none;border-radius:6px;padding:3px 8px;font-size:11px;font-weight:600;cursor:pointer;">Dock</button>
-          </div>
-          <div id="pip-player-host" style="flex:1;width:100%;background:#000;"></div>
-        </div>
-      `;
-
-      const dockBtn = pipWin.document.getElementById('pip-dock');
-      dockBtn?.addEventListener('click', () => {
-        pipWin.close();
-      });
+      pipWin.document.body.innerHTML = `<div id="pip-player-host" style="width:100vw;height:100vh;background:#000;"></div>`;
 
       const YT = await loadYouTubeIframeApi(pipWin);
       const host = pipWin.document.getElementById('pip-player-host');
@@ -571,6 +547,7 @@ export function App() {
           playerVars: {
             autoplay: s.isPlaying ? 1 : 0,
             start: Math.floor(s.currentTime),
+            controls: 0,
             rel: 0,
             modestbranding: 1,
             playsinline: 1,
@@ -886,6 +863,11 @@ export function App() {
         handleSeek(latestStateRef.current.currentTime + 5);
       } else if (e.code === 'ArrowLeft' && latestStateRef.current.currentTrack) {
         handleSeek(Math.max(0, latestStateRef.current.currentTime - 5));
+      } else if (
+        e.code === 'Escape' &&
+        latestStateRef.current.displayTarget === 'popout'
+      ) {
+        setDisplayTarget('stage');
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -1355,61 +1337,15 @@ export function App() {
       {currentTrack && (
         <div
           style={hostStyle}
+          onMouseDown={isPopoutVisible ? startPopoutDrag : undefined}
           className={`flex flex-col overflow-hidden transition-[border-radius,box-shadow] duration-200 ${
             isPopoutVisible
-              ? 'rounded-2xl border border-white/20 bg-[#0b0b12] shadow-[0_28px_80px_rgba(0,0,0,0.85)]'
+              ? 'rounded-2xl p-[5px] bg-black/95 border border-white/15 shadow-[0_28px_80px_rgba(0,0,0,0.85)] cursor-move'
               : 'rounded-2xl bg-black'
           }`}
         >
-          {/* Floating Pop-Out Drag Header */}
-          {isPopoutVisible && (
-            <div
-              onMouseDown={startPopoutDrag}
-              className="h-9 px-3 bg-[#151521] border-b border-white/10 flex items-center justify-between gap-2 cursor-move select-none shrink-0"
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <GripHorizontal className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
-                <span className="text-xs font-semibold text-zinc-100 truncate">
-                  {currentTrack.title}
-                </span>
-              </div>
-              <div className="flex items-center gap-1 shrink-0">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setMediaView((v) => (v === 'video' ? 'picture' : 'video'))
-                  }
-                  title="Switch Video / Picture"
-                  className="p-1 rounded bg-white/[0.07] hover:bg-white/[0.15] text-zinc-200 cursor-pointer"
-                >
-                  {mediaView === 'video' ? (
-                    <ImageIcon className="w-3.5 h-3.5 text-rose-400" />
-                  ) : (
-                    <Film className="w-3.5 h-3.5 text-rose-400" />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDisplayTarget('stage')}
-                  title="Dock back into Split-Screen Stage"
-                  className="p-1 rounded bg-white/[0.07] hover:bg-white/[0.15] text-zinc-200 cursor-pointer"
-                >
-                  <Maximize2 className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDisplayTarget('stage')}
-                  title="Close Pop-Out"
-                  className="p-1 rounded hover:bg-rose-500/25 text-zinc-400 hover:text-rose-200 cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Video + Picture Area */}
-          <div className="relative flex-1 min-h-0 w-full bg-black">
+          {/* Pure edge-to-edge Video + Picture Area (Zero Pop-Out UI buttons/bars) */}
+          <div className="relative flex-1 min-h-0 w-full bg-black overflow-hidden rounded-xl">
             <div
               className={`absolute inset-0 transition-opacity duration-200 ${
                 mediaView === 'video'
@@ -1458,6 +1394,7 @@ export function App() {
                   track={currentTrack}
                   isPlaying={isPlaying}
                   compact={isPopoutVisible}
+                  pure={isPopoutVisible}
                   artworkVariant={artworkVariant}
                   onToggleArtworkVariant={() =>
                     setArtworkVariant((v) => (v === 'cover' ? 'video-still' : 'cover'))
@@ -1467,62 +1404,13 @@ export function App() {
             )}
           </div>
 
-          {/* Floating Pop-Out Mini Transport Footer + Resize Handle */}
+          {/* Invisible bottom-right resize corner for Floating Pop-Out */}
           {isPopoutVisible && (
-            <div className="h-9 px-3 bg-[#12121c] border-t border-white/10 flex items-center justify-between gap-2 shrink-0 relative">
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={handlePrev}
-                  aria-label="Previous"
-                  className="p-1 text-zinc-300 hover:text-white cursor-pointer"
-                >
-                  <SkipBack className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setQueueEnded(false);
-                    setIsPlaying((p) => !p);
-                  }}
-                  aria-label={isPlaying ? 'Pause' : 'Play'}
-                  className="p-1 rounded-full bg-rose-500 text-white cursor-pointer"
-                >
-                  {isPlaying ? (
-                    <Pause className="w-3.5 h-3.5" />
-                  ) : (
-                    <Play className="w-3.5 h-3.5 translate-x-0.5" />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleNext}
-                  aria-label="Next"
-                  className="p-1 text-zinc-300 hover:text-white cursor-pointer"
-                >
-                  <SkipForward className="w-3.5 h-3.5" />
-                </button>
-              </div>
-
-              <span className="text-[11px] text-zinc-400 truncate">
-                {currentTrack.artist}
-              </span>
-
-              <div
-                onMouseDown={startPopoutResize}
-                title="Drag to resize pop-out"
-                className="w-4 h-4 cursor-nwse-resize flex items-end justify-end text-zinc-500 hover:text-zinc-200"
-              >
-                <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
-                  <path
-                    d="M9 1L1 9M9 5L5 9"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                    strokeLinecap="round"
-                  />
-                </svg>
-              </div>
-            </div>
+            <div
+              onMouseDown={startPopoutResize}
+              aria-label="Resize pop-out"
+              className="absolute bottom-0 right-0 w-4 h-4 cursor-nwse-resize z-30"
+            />
           )}
         </div>
       )}
