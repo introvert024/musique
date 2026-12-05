@@ -27,8 +27,15 @@ describe('crossfade curve math and trigger rules', () => {
     }
   });
 
+  it('enables crossfade by default with preloading active', () => {
+    expect(DEFAULT_CROSSFADE_SETTINGS.enabled).toBe(true);
+    expect(DEFAULT_CROSSFADE_SETTINGS.preloadNextTrack).toBe(true);
+    expect(shouldCrossfadeOnTrigger(DEFAULT_CROSSFADE_SETTINGS, false, 'manual')).toBe(true);
+    expect(shouldCrossfadeOnTrigger(DEFAULT_CROSSFADE_SETTINGS, false, 'auto')).toBe(true);
+  });
+
   it('respects manual skip, auto-advance, and session pause toggles', () => {
-    const active = { ...DEFAULT_CROSSFADE_SETTINGS, enabled: true };
+    const active = { ...DEFAULT_CROSSFADE_SETTINGS };
     expect(shouldCrossfadeOnTrigger(active, false, 'manual')).toBe(true);
     expect(shouldCrossfadeOnTrigger(active, false, 'auto')).toBe(true);
     expect(shouldCrossfadeOnTrigger(active, true, 'manual')).toBe(false);

@@ -16,6 +16,7 @@ const STORAGE_KEYS = {
   savedQueues: 'musique.savedQueues.v1',
   settings: 'musique.settings.v2',
   recentSearches: 'musique.recentSearches.v1',
+  crossfadeDefaultMigration: 'musique.crossfadeDefaultOn.v1',
 } as const;
 
 export interface PersistedSettings {
@@ -108,7 +109,7 @@ export function loadSettings(): PersistedSettings {
     localStorage.getItem(STORAGE_KEYS.settings),
     {}
   );
-  return {
+  const merged: PersistedSettings = {
     ...DEFAULT_SETTINGS,
     ...parsed,
     crossfade: {
@@ -116,6 +117,19 @@ export function loadSettings(): PersistedSettings {
       ...(parsed.crossfade || {}),
     },
   };
+
+  // Upgrade browsers that stored old enabled:false default before crossfade became default-on
+  try {
+    if (localStorage.getItem(STORAGE_KEYS.crossfadeDefaultMigration) !== '1') {
+      merged.crossfade.enabled = true;
+      localStorage.setItem(STORAGE_KEYS.crossfadeDefaultMigration, '1');
+      saveSettings(merged);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+
+  return merged;
 }
 
 export function saveSettings(settings: PersistedSettings): void {

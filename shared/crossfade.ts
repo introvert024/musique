@@ -15,7 +15,7 @@ export interface CrossfadeSettings {
 }
 
 export const DEFAULT_CROSSFADE_SETTINGS: CrossfadeSettings = {
-  enabled: false,
+  enabled: true,
   curve: 'smooth-s-curve',
   durationSeconds: 5,
   onManualSkip: true,
