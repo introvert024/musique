@@ -33,12 +33,12 @@ export function DedicatedDisplayView() {
   const latestRef = useRef({
     currentTime: localTime,
     isPlaying: localPlaying,
-    audioMode: snapshot?.dedicatedAudioMode ?? ('transfer' as DedicatedAudioMode),
+    audioMode: snapshot?.dedicatedAudioMode ?? ('keep-main' as DedicatedAudioMode),
   });
   latestRef.current = {
     currentTime: localTime,
     isPlaying: localPlaying,
-    audioMode: snapshot?.dedicatedAudioMode ?? 'transfer',
+    audioMode: snapshot?.dedicatedAudioMode ?? 'keep-main',
   };
 
   useEffect(() => {
@@ -148,7 +148,7 @@ export function DedicatedDisplayView() {
 
   const track = snapshot?.currentTrack ?? null;
   const mediaView: MediaViewMode = snapshot?.mediaView ?? 'video';
-  const audioMode: DedicatedAudioMode = snapshot?.dedicatedAudioMode ?? 'transfer';
+  const audioMode: DedicatedAudioMode = snapshot?.dedicatedAudioMode ?? 'keep-main';
   const isTransferMode = audioMode === 'transfer';
 
   const deckTarget: DualDeckTarget | null = useMemo(() => {
@@ -180,8 +180,8 @@ export function DedicatedDisplayView() {
           pureArtwork
           seekRequest={seekRequest}
           onTimeUpdate={(curr, dur) => {
+            setLocalTime(curr);
             if (isTransferMode) {
-              setLocalTime(curr);
               busRef.current?.post({
                 type: 'DEDICATED_TIME_UPDATE',
                 senderId,
@@ -194,6 +194,9 @@ export function DedicatedDisplayView() {
           onPlayStateChange={(playing) => {
             if (isTransferMode) {
               setLocalPlaying(playing);
+              if (playing) {
+                busRef.current?.post({ type: 'DEDICATED_PLAYING', senderId });
+              }
             }
           }}
           onEnded={() => {

@@ -100,6 +100,10 @@ export function App() {
   const [dedicatedAudioMode, setDedicatedAudioMode] = useState<DedicatedAudioMode>(
     initialSettings.dedicatedAudioMode
   );
+  const [dedicatedAudioReady, setDedicatedAudioReady] = useState<boolean>(false);
+  const [pipAudioReady, setPipAudioReady] = useState<boolean>(false);
+  const pipAudioReadyRef = useRef<boolean>(false);
+  pipAudioReadyRef.current = pipAudioReady;
   const [repeatMode, setRepeatMode] = useState<RepeatMode>(initialSettings.repeatMode);
   const [volume, setVolume] = useState<number>(initialSettings.volume);
   const [muted, setMuted] = useState<boolean>(initialSettings.muted);
@@ -474,6 +478,14 @@ export function App() {
         case 'DEDICATED_READY':
           broadcastSnapshot();
           break;
+        case 'DEDICATED_PLAYING':
+          if (
+            latestStateRef.current.displayTarget === 'dedicated' &&
+            latestStateRef.current.dedicatedAudioMode === 'transfer'
+          ) {
+            setDedicatedAudioReady(true);
+          }
+          break;
         case 'DEDICATED_TIME_UPDATE':
           if (
             latestStateRef.current.displayTarget === 'dedicated' &&
@@ -486,12 +498,16 @@ export function App() {
           break;
         case 'DEDICATED_CLOSED':
           if (latestStateRef.current.displayTarget === 'dedicated') {
-            resumeTimeRef.current = msg.lastTime || 0;
-            setCurrentTime(msg.lastTime || 0);
-            setTransitionInfo((t) => ({ trigger: 'instant', nonce: t.nonce + 1 }));
+            const wasTransfer = latestStateRef.current.dedicatedAudioMode === 'transfer';
+            setDedicatedAudioReady(false);
+            if (wasTransfer) {
+              resumeTimeRef.current = msg.lastTime || latestStateRef.current.currentTime;
+              setCurrentTime(resumeTimeRef.current);
+              setTransitionInfo((t) => ({ trigger: 'instant', nonce: t.nonce + 1 }));
+              setIsPlaying(msg.wasPlaying);
+            }
             setDisplayTarget('stage');
-            setIsPlaying(msg.wasPlaying);
-            showToast('Returned playback from Dedicated Display');
+            showToast('Returned to Split Stage');
           }
           break;
         case 'CMD_PLAY_PAUSE':
@@ -565,8 +581,12 @@ export function App() {
     const timer = window.setInterval(() => {
       if (dedicatedWinRef.current && dedicatedWinRef.current.closed) {
         dedicatedWinRef.current = null;
-        resumeTimeRef.current = latestStateRef.current.currentTime;
-        setTransitionInfo((t) => ({ trigger: 'instant', nonce: t.nonce + 1 }));
+        const wasTransfer = latestStateRef.current.dedicatedAudioMode === 'transfer';
+        setDedicatedAudioReady(false);
+        if (wasTransfer) {
+          resumeTimeRef.current = latestStateRef.current.currentTime;
+          setTransitionInfo((t) => ({ trigger: 'instant', nonce: t.nonce + 1 }));
+        }
         setDisplayTarget('stage');
       }
     }, 800);
@@ -612,6 +632,8 @@ export function App() {
         height: 295,
       });
       pipWinRef.current = pipWin;
+      setPipAudioReady(false);
+      pipAudioReadyRef.current = false;
       resumeTimeRef.current = s.currentTime;
       setDisplayTarget('pip');
 
@@ -629,7 +651,7 @@ export function App() {
           videoId: s.currentTrack.videoId,
           playerVars: {
             autoplay: s.isPlaying ? 1 : 0,
-            start: Math.floor(s.currentTime),
+            start: Math.floor(latestStateRef.current.currentTime),
             controls: 0,
             rel: 0,
             modestbranding: 1,
@@ -638,13 +660,25 @@ export function App() {
           },
           events: {
             onReady: (e) => {
-              e.target.setVolume(s.volume);
-              if (s.muted) e.target.mute();
+              e.target.setVolume(latestStateRef.current.volume);
+              if (latestStateRef.current.muted) e.target.mute();
+              if (latestStateRef.current.isPlaying) {
+                e.target.seekTo(latestStateRef.current.currentTime, true);
+                e.target.playVideo();
+              }
             },
             onStateChange: (e) => {
-              if (e.data === 1) setIsPlaying(true);
-              else if (e.data === 2) setIsPlaying(false);
-              else if (e.data === 0) handleTrackEnded();
+              if (e.data === 1) {
+                if (!pipAudioReadyRef.current) {
+                  pipAudioReadyRef.current = true;
+                  setPipAudioReady(true);
+                }
+                setIsPlaying(true);
+              } else if (e.data === 2 && pipAudioReadyRef.current) {
+                setIsPlaying(false);
+              } else if (e.data === 0) {
+                handleTrackEnded();
+              }
             },
           },
         });
@@ -652,20 +686,25 @@ export function App() {
       }
 
       pipWin.addEventListener('pagehide', () => {
+        const wasHostingAudio = pipAudioReadyRef.current;
         let lastTime = latestStateRef.current.currentTime;
         try {
-          if (pipPlayerRef.current) {
+          if (pipPlayerRef.current && wasHostingAudio) {
             lastTime = pipPlayerRef.current.getCurrentTime() || lastTime;
-            pipPlayerRef.current.destroy();
           }
+          pipPlayerRef.current?.destroy();
         } catch {
           // Ignore
         }
         pipPlayerRef.current = null;
         pipWinRef.current = null;
-        resumeTimeRef.current = lastTime;
-        setCurrentTime(lastTime);
-        setTransitionInfo((t) => ({ trigger: 'instant', nonce: t.nonce + 1 }));
+        pipAudioReadyRef.current = false;
+        setPipAudioReady(false);
+        if (wasHostingAudio) {
+          resumeTimeRef.current = lastTime;
+          setCurrentTime(lastTime);
+          setTransitionInfo((t) => ({ trigger: 'instant', nonce: t.nonce + 1 }));
+        }
         setDisplayTarget('stage');
       });
     } catch {
@@ -674,22 +713,63 @@ export function App() {
     }
   }, [handleTrackEnded, showToast]);
 
+  const handleDedicatedAudioModeChange = useCallback(
+    (mode: DedicatedAudioMode) => {
+      if (mode === 'keep-main') {
+        if (dedicatedAudioReady) {
+          resumeTimeRef.current = latestStateRef.current.currentTime;
+          setTransitionInfo((t) => ({ trigger: 'instant', nonce: t.nonce + 1 }));
+        }
+        setDedicatedAudioReady(false);
+      } else {
+        setDedicatedAudioReady(false);
+      }
+      setDedicatedAudioMode(mode);
+    },
+    [dedicatedAudioReady]
+  );
+
   const handleDisplayTargetChange = useCallback(
     (target: DisplayTarget) => {
       const prevTarget = displayTarget;
       if (target === prevTarget) return;
 
-      // Close previous external windows cleanly
-      if (prevTarget === 'pip' && pipWinRef.current && !pipWinRef.current.closed) {
-        pipWinRef.current.close();
+      // Capture live timestamp before tearing down external windows that hosted audio
+      if (prevTarget === 'pip') {
+        if (pipAudioReadyRef.current) {
+          let lastTime = latestStateRef.current.currentTime;
+          try {
+            if (pipPlayerRef.current) {
+              lastTime = pipPlayerRef.current.getCurrentTime() || lastTime;
+            }
+          } catch {
+            // Ignore
+          }
+          resumeTimeRef.current = lastTime;
+          setCurrentTime(lastTime);
+          setTransitionInfo((t) => ({ trigger: 'instant', nonce: t.nonce + 1 }));
+        }
+        pipAudioReadyRef.current = false;
+        setPipAudioReady(false);
+        if (pipWinRef.current && !pipWinRef.current.closed) {
+          pipWinRef.current.close();
+        }
       }
-      if (
-        prevTarget === 'dedicated' &&
-        dedicatedWinRef.current &&
-        !dedicatedWinRef.current.closed
-      ) {
-        dedicatedWinRef.current.close();
-        dedicatedWinRef.current = null;
+
+      if (prevTarget === 'dedicated') {
+        const wasTransfer =
+          latestStateRef.current.dedicatedAudioMode === 'transfer' && dedicatedAudioReady;
+        if (wasTransfer) {
+          const liveTime = latestStateRef.current.currentTime;
+          resumeTimeRef.current = liveTime;
+          setCurrentTime(liveTime);
+          setTransitionInfo((t) => ({ trigger: 'instant', nonce: t.nonce + 1 }));
+        }
+        setDedicatedAudioReady(false);
+        if (dedicatedWinRef.current && !dedicatedWinRef.current.closed) {
+          dedicatedWinRef.current.close();
+          dedicatedWinRef.current = null;
+        }
       }
 
       if (target === 'stage' || target === 'popout') {
@@ -713,12 +793,13 @@ export function App() {
           return;
         }
         dedicatedWinRef.current = win;
+        setDedicatedAudioReady(false);
         resumeTimeRef.current = latestStateRef.current.currentTime;
         setDisplayTarget('dedicated');
         showToast('Opened Dedicated Display window');
       }
     },
-    [displayTarget, openDocumentPip, showToast]
+    [dedicatedAudioReady, displayTarget, openDocumentPip, showToast]
   );
 
   // Queue mutation handlers (strictly manual!)
@@ -1097,11 +1178,17 @@ export function App() {
     window.addEventListener('mouseup', onUp);
   };
 
-  // Compute whether local YouTubeEmbed is actively playing audio & where its host renders
+  // Compute whether local DualDeckPlayer is actively playing audio & where its host renders.
+  // Music keeps playing seamlessly on the main host during Pop-Out, during Dedicated Display
+  // in default keep-main mode, and until an external audio-hosting window signals it is playing.
   const isLocalAudioActive =
     Boolean(currentTrack) &&
-    displayTarget !== 'pip' &&
-    (displayTarget !== 'dedicated' || dedicatedAudioMode === 'keep-main');
+    !(displayTarget === 'pip' && pipAudioReady) &&
+    !(
+      displayTarget === 'dedicated' &&
+      dedicatedAudioMode === 'transfer' &&
+      dedicatedAudioReady
+    );
 
   const stageVisibleOnScreen =
     displayTarget === 'stage' && (isDesktop || mobileTab === 'stage');
@@ -1140,15 +1227,15 @@ export function App() {
             zIndex: 20,
           }
         : {
-            // Keep audio running offscreen in 1x1 box when user switches mobile tabs or Dedicated Display keep-main mode
+            // Keep player in-viewport & full-sized behind the opaque stage card so Chrome never throttles or pauses audio
             position: 'fixed',
-            left: -9999,
-            top: -9999,
-            width: 2,
-            height: 2,
-            opacity: 0,
+            left: stageRect?.left ?? 0,
+            top: stageRect?.top ?? 52,
+            width: stageRect?.width ?? 320,
+            height: stageRect?.height ?? 180,
+            opacity: 0.001,
             pointerEvents: 'none',
-            zIndex: -1,
+            zIndex: 1,
           };
 
   const centerWidthPct = Math.max(24, 100 - leftWidthPct - rightWidthPct);
@@ -1345,7 +1432,7 @@ export function App() {
                 onToggleMute={() => setMuted((m) => !m)}
                 onMediaViewChange={setMediaView}
                 onDisplayTargetChange={handleDisplayTargetChange}
-                onDedicatedAudioModeChange={setDedicatedAudioMode}
+                onDedicatedAudioModeChange={handleDedicatedAudioModeChange}
                 onCycleRepeat={handleCycleRepeat}
                 onOpenCrossfade={() => setShowCrossfadeModal(true)}
                 onToggleExternalFullscreen={() => void toggleExternalFullscreen()}
@@ -1454,7 +1541,7 @@ export function App() {
                 onToggleMute={() => setMuted((m) => !m)}
                 onMediaViewChange={setMediaView}
                 onDisplayTargetChange={handleDisplayTargetChange}
-                onDedicatedAudioModeChange={setDedicatedAudioMode}
+                onDedicatedAudioModeChange={handleDedicatedAudioModeChange}
                 onCycleRepeat={handleCycleRepeat}
                 onOpenCrossfade={() => setShowCrossfadeModal(true)}
                 onToggleExternalFullscreen={() => void toggleExternalFullscreen()}
@@ -1563,6 +1650,14 @@ export function App() {
                     duration: dur,
                     isPlaying: latestStateRef.current.isPlaying,
                   });
+                }
+                if (
+                  latestStateRef.current.displayTarget === 'dedicated' &&
+                  latestStateRef.current.dedicatedAudioMode === 'transfer' &&
+                  !dedicatedAudioReady
+                ) {
+                  // Keep syncing timestamp until Dedicated Display finishes loading & takes over
+                  resumeTimeRef.current = curr;
                 }
               }}
               onPlayStateChange={(playing) => {

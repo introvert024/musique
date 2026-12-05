@@ -289,7 +289,7 @@ export function DualDeckPlayer({
                 }
 
                 // Only primary active deck drives transport UI & queue end
-                if (deckId !== activeDeckRef.current) return;
+                if (!propsRef.current.active || deckId !== activeDeckRef.current) return;
 
                 if (e.data === 1) {
                   callbacksRef.current.onPlayStateChange?.(true);

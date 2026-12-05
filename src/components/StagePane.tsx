@@ -273,8 +273,8 @@ export function StagePane({
               </div>
             </div>
           ) : isExternalDisplay ? (
-            /* When popped out or on Dedicated Display, show sleek Remote Control view in Center Stage */
-            <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center bg-gradient-to-b from-zinc-900/70 to-black/90">
+            /* When popped out or on Dedicated Display, show opaque Remote Control view in Center Stage */
+            <div className="relative z-20 w-full h-full flex flex-col items-center justify-center p-6 text-center bg-[#0d0d16]">
               <img
                 src={currentTrack.thumbnailUrl}
                 alt={currentTrack.title}

@@ -84,6 +84,7 @@ export type SyncMessage =
   | { type: 'STATE_SNAPSHOT'; payload: SyncPlaybackSnapshot }
   | { type: 'REQUEST_STATE'; senderId: string }
   | { type: 'DEDICATED_READY'; senderId: string }
+  | { type: 'DEDICATED_PLAYING'; senderId: string }
   | { type: 'DEDICATED_CLOSED'; senderId: string; lastTime: number; wasPlaying: boolean }
   | { type: 'DEDICATED_TIME_UPDATE'; senderId: string; currentTime: number; duration: number; isPlaying: boolean }
   | { type: 'MAIN_TIME_UPDATE'; senderId: string; currentTime: number; duration: number; isPlaying: boolean }

@@ -14,7 +14,7 @@ import type { QueueState } from '../../shared/queueEngine.js';
 const STORAGE_KEYS = {
   activeQueue: 'musique.activeQueue.v1',
   savedQueues: 'musique.savedQueues.v1',
-  settings: 'musique.settings.v1',
+  settings: 'musique.settings.v2',
   recentSearches: 'musique.recentSearches.v1',
 } as const;
 
@@ -34,7 +34,7 @@ export const DEFAULT_SETTINGS: PersistedSettings = {
   repeatMode: 'off',
   volume: 85,
   muted: false,
-  dedicatedAudioMode: 'transfer',
+  dedicatedAudioMode: 'keep-main',
   leftWidthPercent: 30,
   rightWidthPercent: 28,
   crossfade: DEFAULT_CROSSFADE_SETTINGS,
