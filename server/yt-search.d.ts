@@ -36,8 +36,20 @@ declare module 'yt-search' {
     };
   }
 
+  export interface YtsPlaylistSearchItem {
+    type?: string;
+    listId: string;
+    url?: string;
+    title: string;
+    image?: string;
+    thumbnail?: string;
+    videoCount?: number;
+    author?: YtsAuthor;
+  }
+
   export interface YtsSearchResult {
     videos: YtsVideoResult[];
+    playlists?: YtsPlaylistSearchItem[];
   }
 
   export interface YtsPlaylistResult {

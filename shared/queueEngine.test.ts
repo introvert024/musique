@@ -9,7 +9,7 @@ import {
   reorderQueueItem,
   shufflePersonalQueue,
 } from './queueEngine.js';
-import { parseYouTubeInput } from './url.js';
+import { parseIsoDurationSeconds, parseYouTubeInput } from './url.js';
 import type { Track } from './types.js';
 
 function makeTrack(id: string, title?: string): Track {
@@ -161,5 +161,14 @@ describe('YouTube & YouTube Music URL parser', () => {
     expect(parseYouTubeInput('daft punk digital love')).toEqual({
       isUrl: false,
     });
+  });
+
+  it('parses ISO 8601 YouTube durations accurately', () => {
+    expect(parseIsoDurationSeconds('PT3M45S')).toBe(225);
+    expect(parseIsoDurationSeconds('PT1H2M3S')).toBe(3723);
+    expect(parseIsoDurationSeconds('PT42S')).toBe(42);
+    expect(parseIsoDurationSeconds('PT5M')).toBe(300);
+    expect(parseIsoDurationSeconds(undefined)).toBe(0);
+    expect(parseIsoDurationSeconds('invalid')).toBe(0);
   });
 });

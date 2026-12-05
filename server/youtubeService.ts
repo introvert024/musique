@@ -1,24 +1,47 @@
-import YTMusic, { type SongDetailed, type VideoDetailed } from 'ytmusic-api';
+import YTMusic, { type PlaylistDetailed, type SongDetailed, type VideoDetailed } from 'ytmusic-api';
 import yts from 'yt-search';
 import { formatDuration, getVideoThumbnailUrls, parseYouTubeInput } from '../shared/url.js';
-import type { ResolveResponse, SearchResponse, Track } from '../shared/types.js';
+import type {
+  PlaylistSearchResponse,
+  ResolveResponse,
+  SearchResponse,
+  Track,
+  YouTubePlaylistSummary,
+} from '../shared/types.js';
 
-function pickBestThumbnail(
-  thumbnails: Array<{ url: string; width: number; height: number }> | undefined,
-  fallbackVideoId: string
-): string {
+function pickBestThumbnailUrl(
+  thumbnails: Array<{ url: string; width: number; height: number }> | undefined
+): string | undefined {
   if (!thumbnails || thumbnails.length === 0) {
-    return getVideoThumbnailUrls(fallbackVideoId).hq;
+    return undefined;
   }
   const sorted = [...thumbnails].sort((a, b) => (b.width || 0) - (a.width || 0));
   const best = sorted[0]?.url;
-  if (!best) return getVideoThumbnailUrls(fallbackVideoId).hq;
+  if (!best) return undefined;
 
   // Upgrade small googleusercontent thumbnails to crisp high-res square artwork
   if (best.includes('googleusercontent.com') && /=w\d+-h\d+/.test(best)) {
     return best.replace(/=w\d+-h\d+[^&]*/, '=w800-h800-l90-rj');
   }
   return best;
+}
+
+function pickBestThumbnail(
+  thumbnails: Array<{ url: string; width: number; height: number }> | undefined,
+  fallbackVideoId: string
+): string {
+  return pickBestThumbnailUrl(thumbnails) || getVideoThumbnailUrls(fallbackVideoId).hq;
+}
+
+function mapYtmPlaylist(pl: PlaylistDetailed): YouTubePlaylistSummary {
+  return {
+    id: pl.playlistId.replace(/^VL/, ''),
+    title: pl.name || 'YouTube Music Playlist',
+    itemCount: 0,
+    thumbnailUrl: pickBestThumbnailUrl(pl.thumbnails),
+    author: pl.artist?.name || 'YouTube Music',
+    source: 'ytmusic',
+  };
 }
 
 function mapSongToTrack(song: SongDetailed): Track {
@@ -172,6 +195,88 @@ export class YouTubeService {
         throw err;
       }
     }
+  }
+
+  async searchPlaylists(
+    query: string,
+    mode: 'ytmusic' | 'youtube' = 'ytmusic'
+  ): Promise<PlaylistSearchResponse> {
+    const cleanQuery = query.trim();
+    if (!cleanQuery) {
+      return { query: '', mode, playlists: [] };
+    }
+
+    const warnings: string[] = [];
+    const playlists: YouTubePlaylistSummary[] = [];
+    const seenIds = new Set<string>();
+
+    const pushPlaylist = (item: YouTubePlaylistSummary) => {
+      if (!item.id || seenIds.has(item.id)) return;
+      seenIds.add(item.id);
+      playlists.push(item);
+    };
+
+    if (mode === 'ytmusic') {
+      try {
+        const client = await this.getClient();
+        const found = await client.searchPlaylists(cleanQuery, { limit: 20 });
+        for (const p of found) {
+          if (p.playlistId) pushPlaylist(mapYtmPlaylist(p));
+        }
+      } catch (err) {
+        warnings.push(
+          err instanceof Error
+            ? `YT Music playlist lookup fallback triggered: ${err.message}`
+            : 'YT Music playlist lookup fallback triggered'
+        );
+      }
+    }
+
+    if (mode === 'youtube' || playlists.length === 0) {
+      try {
+        let res = await yts(cleanQuery);
+        let items = res.playlists || [];
+        if (items.length === 0 && !/\bplaylist\b/i.test(cleanQuery)) {
+          res = await yts(`${cleanQuery} playlist`);
+          items = res.playlists || [];
+        }
+        for (const p of items) {
+          if (!p.listId) continue;
+          pushPlaylist({
+            id: p.listId.replace(/^VL/, ''),
+            title: p.title || 'YouTube Playlist',
+            itemCount: p.videoCount ?? 0,
+            thumbnailUrl: p.thumbnail || p.image,
+            author: p.author?.name || 'YouTube',
+            source: 'youtube',
+          });
+        }
+      } catch (err) {
+        warnings.push(
+          err instanceof Error ? `YouTube playlist search error: ${err.message}` : 'YouTube playlist search failed'
+        );
+      }
+    }
+
+    // Fallback to YTMusic playlists if YouTube mode returned nothing
+    if (mode === 'youtube' && playlists.length === 0) {
+      try {
+        const client = await this.getClient();
+        const found = await client.searchPlaylists(cleanQuery, { limit: 20 });
+        for (const p of found) {
+          if (p.playlistId) pushPlaylist(mapYtmPlaylist(p));
+        }
+      } catch {
+        // Already collected warnings above
+      }
+    }
+
+    return {
+      query: cleanQuery,
+      mode,
+      playlists: playlists.slice(0, 20),
+      warnings: warnings.length ? warnings : undefined,
+    };
   }
 
   async resolveVideoById(videoId: string): Promise<Track | null> {

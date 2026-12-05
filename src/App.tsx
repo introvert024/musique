@@ -932,6 +932,21 @@ export function App() {
     [showToast]
   );
 
+  const handleGoogleSignedIn = useCallback(
+    (user: GoogleUserProfile) => {
+      const scope = `user:${user.sub}`;
+      const existingAccountQueue = loadActiveQueue(scope);
+      const existingSaved = loadSavedQueues(scope);
+      setGoogleUser(user);
+      if (existingAccountQueue.items.length > 0) {
+        setQueueState(existingAccountQueue);
+      }
+      setSavedQueues(existingSaved);
+      showToast(`Signed in as ${user.name}`);
+    },
+    [showToast]
+  );
+
   const handleSelectQueueTrack = useCallback((index: number) => {
     setQueueEnded(false);
     setPlayerError(null);
@@ -1411,6 +1426,10 @@ export function App() {
             <div style={{ width: `${leftWidthPct}%` }} className="h-full min-h-0 shrink-0">
               <SearchPane
                 recentSearches={recentSearches}
+                googleUser={googleUser}
+                googleClientId={googleClientId}
+                onOpenGoogleAuth={() => setShowAuthModal(true)}
+                onGoogleSignedIn={handleGoogleSignedIn}
                 onRecordSearch={handleRecordSearch}
                 onPlayNow={handlePlayNow}
                 onPlayNext={handlePlayNext}
@@ -1530,6 +1549,10 @@ export function App() {
             {mobileTab === 'search' && (
               <SearchPane
                 recentSearches={recentSearches}
+                googleUser={googleUser}
+                googleClientId={googleClientId}
+                onOpenGoogleAuth={() => setShowAuthModal(true)}
+                onGoogleSignedIn={handleGoogleSignedIn}
                 onRecordSearch={handleRecordSearch}
                 onPlayNow={(t) => {
                   handlePlayNow(t);
@@ -1761,17 +1784,7 @@ export function App() {
         clientId={googleClientId}
         onClose={() => setShowAuthModal(false)}
         onClientIdChange={(id) => setGoogleClientId(id)}
-        onSignedIn={(user) => {
-          const scope = `user:${user.sub}`;
-          const existingAccountQueue = loadActiveQueue(scope);
-          const existingSaved = loadSavedQueues(scope);
-          setGoogleUser(user);
-          if (existingAccountQueue.items.length > 0) {
-            setQueueState(existingAccountQueue);
-          }
-          setSavedQueues(existingSaved);
-          showToast(`Signed in as ${user.name}`);
-        }}
+        onSignedIn={handleGoogleSignedIn}
         onSignOut={() => {
           signOutGoogle();
           setGoogleUser(null);

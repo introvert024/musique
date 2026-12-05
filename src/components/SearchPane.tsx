@@ -1,28 +1,32 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CheckSquare,
   Film,
   Link2,
+  ListMusic,
   ListPlus,
   Loader2,
   Music2,
-  Play,
-  Plus,
   Search,
   Sparkles,
-  Square,
   X,
 } from 'lucide-react';
-import type { Track } from '../../shared/types.js';
+import type { GoogleUserProfile, Track } from '../../shared/types.js';
 import {
   fetchSuggestions,
   resolveBatchLines,
   resolveUrlOrQuery,
   searchTracks,
 } from '../utils/api.js';
+import { PlaylistsBrowser } from './PlaylistsBrowser.js';
+import { TrackResultRow } from './TrackResultRow.js';
 
 interface SearchPaneProps {
   recentSearches: string[];
+  googleUser: GoogleUserProfile | null;
+  googleClientId: string;
+  onOpenGoogleAuth: () => void;
+  onGoogleSignedIn: (user: GoogleUserProfile) => void;
   onRecordSearch: (query: string) => void;
   onPlayNow: (track: Track) => void;
   onPlayNext: (tracks: Track[]) => void;
@@ -30,7 +34,7 @@ interface SearchPaneProps {
   onCreateQueueFromTracks: (name: string, tracks: Track[]) => void;
 }
 
-type SearchTab = 'music' | 'video' | 'paste';
+type SearchTab = 'music' | 'video' | 'playlists' | 'paste';
 
 const STARTER_QUERIES = [
   'Daft Punk',
@@ -43,6 +47,10 @@ const STARTER_QUERIES = [
 
 export function SearchPane({
   recentSearches,
+  googleUser,
+  googleClientId,
+  onOpenGoogleAuth,
+  onGoogleSignedIn,
   onRecordSearch,
   onPlayNow,
   onPlayNext,
@@ -52,6 +60,7 @@ export function SearchPane({
   const [tab, setTab] = useState<SearchTab>('music');
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<Track[]>([]);
+  const [playlistTracks, setPlaylistTracks] = useState<Track[]>([]);
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -78,7 +87,7 @@ export function SearchPane({
 
   // Debounced search autocomplete suggestions
   useEffect(() => {
-    if (tab === 'paste' || query.trim().length < 2) {
+    if ((tab !== 'music' && tab !== 'video') || query.trim().length < 2) {
       setSuggestions([]);
       return;
     }
@@ -122,6 +131,8 @@ export function SearchPane({
   // Re-run search automatically if user switches between Songs / Videos tab after searching
   const handleTabSwitch = (nextTab: SearchTab) => {
     setTab(nextTab);
+    setMultiSelect(false);
+    setSelectedIds(new Set());
     if (
       (nextTab === 'music' || nextTab === 'video') &&
       query.trim() &&
@@ -141,7 +152,19 @@ export function SearchPane({
     });
   };
 
-  const selectedTracks = results.filter((r) => selectedIds.has(r.videoId));
+  const handlePlaylistTracksChange = useCallback((tracks: Track[]) => {
+    setPlaylistTracks(tracks);
+    if (tracks.length === 0) {
+      setMultiSelect(false);
+      setSelectedIds(new Set());
+    }
+  }, []);
+
+  const activeTrackPool = tab === 'playlists' ? playlistTracks : results;
+  const canMultiSelect =
+    (tab === 'music' || tab === 'video' || tab === 'playlists') &&
+    activeTrackPool.length > 0;
+  const selectedTracks = activeTrackPool.filter((r) => selectedIds.has(r.videoId));
 
   const handleResolvePaste = async () => {
     const lines = pasteInput
@@ -208,7 +231,7 @@ export function SearchPane({
               Pick exact tracks — nothing is ever auto-queued
             </p>
           </div>
-          {tab !== 'paste' && results.length > 0 && (
+          {canMultiSelect && (
             <button
               type="button"
               onClick={() => {
@@ -228,47 +251,59 @@ export function SearchPane({
         </div>
 
         {/* Search Tabs */}
-        <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-black/40 border border-white/[0.06]">
+        <div className="flex flex-wrap gap-1 p-1 rounded-xl bg-black/40 border border-white/[0.06]">
           <button
             type="button"
             onClick={() => handleTabSwitch('music')}
-            className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium transition cursor-pointer ${
+            className={`flex-1 min-w-[74px] flex items-center justify-center gap-1 rounded-lg py-1.5 px-1.5 text-[11px] font-medium whitespace-nowrap transition cursor-pointer ${
               tab === 'music'
                 ? 'bg-rose-500 text-white shadow-sm'
                 : 'text-zinc-400 hover:text-zinc-200'
             }`}
           >
-            <Music2 className="w-3.5 h-3.5" />
+            <Music2 className="w-3.5 h-3.5 shrink-0" />
             <span>YT Music</span>
           </button>
           <button
             type="button"
             onClick={() => handleTabSwitch('video')}
-            className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium transition cursor-pointer ${
+            className={`flex-1 min-w-[74px] flex items-center justify-center gap-1 rounded-lg py-1.5 px-1.5 text-[11px] font-medium whitespace-nowrap transition cursor-pointer ${
               tab === 'video'
                 ? 'bg-rose-500 text-white shadow-sm'
                 : 'text-zinc-400 hover:text-zinc-200'
             }`}
           >
-            <Film className="w-3.5 h-3.5" />
+            <Film className="w-3.5 h-3.5 shrink-0" />
             <span>YT Videos</span>
           </button>
           <button
             type="button"
+            onClick={() => handleTabSwitch('playlists')}
+            className={`flex-1 min-w-[74px] flex items-center justify-center gap-1 rounded-lg py-1.5 px-1.5 text-[11px] font-medium whitespace-nowrap transition cursor-pointer ${
+              tab === 'playlists'
+                ? 'bg-rose-500 text-white shadow-sm'
+                : 'text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            <ListMusic className="w-3.5 h-3.5 shrink-0" />
+            <span>Playlists</span>
+          </button>
+          <button
+            type="button"
             onClick={() => handleTabSwitch('paste')}
-            className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium transition cursor-pointer ${
+            className={`flex-1 min-w-[74px] flex items-center justify-center gap-1 rounded-lg py-1.5 px-1.5 text-[11px] font-medium whitespace-nowrap transition cursor-pointer ${
               tab === 'paste'
                 ? 'bg-rose-500 text-white shadow-sm'
                 : 'text-zinc-400 hover:text-zinc-200'
             }`}
           >
-            <Link2 className="w-3.5 h-3.5" />
+            <Link2 className="w-3.5 h-3.5 shrink-0" />
             <span>Link / Batch</span>
           </button>
         </div>
 
         {/* Search Input (for Music & Video tabs) */}
-        {tab !== 'paste' && (
+        {(tab === 'music' || tab === 'video') && (
           <div className="relative">
             <form
               onSubmit={(e) => {
@@ -341,7 +376,22 @@ export function SearchPane({
 
       {/* Main Content Body */}
       <div className="flex-1 min-h-0 overflow-y-auto px-3 py-3">
-        {tab === 'paste' ? (
+        {tab === 'playlists' ? (
+          <PlaylistsBrowser
+            googleUser={googleUser}
+            googleClientId={googleClientId}
+            multiSelect={multiSelect}
+            selectedIds={selectedIds}
+            onToggleSelectTrack={toggleSelectTrack}
+            onActiveTracksChange={handlePlaylistTracksChange}
+            onOpenGoogleAuth={onOpenGoogleAuth}
+            onGoogleSignedIn={onGoogleSignedIn}
+            onPlayNow={onPlayNow}
+            onPlayNext={onPlayNext}
+            onAddToQueue={onAddToQueue}
+            onCreateQueueFromTracks={onCreateQueueFromTracks}
+          />
+        ) : tab === 'paste' ? (
           <div className="space-y-3">
             <div className="rounded-xl bg-white/[0.03] border border-white/[0.08] p-3 space-y-2.5">
               <div className="flex items-center gap-2 text-xs font-medium text-zinc-200">
@@ -518,95 +568,18 @@ export function SearchPane({
             {/* Search results */}
             {!loading && results.length > 0 && (
               <div className="space-y-1.5">
-                {results.map((track) => {
-                  const isSelected = selectedIds.has(track.videoId);
-                  return (
-                    <div
-                      key={track.videoId}
-                      className={`group flex items-center gap-2.5 rounded-xl p-2 border transition ${
-                        isSelected
-                          ? 'bg-rose-500/15 border-rose-400/40'
-                          : 'bg-white/[0.02] hover:bg-white/[0.06] border-transparent hover:border-white/[0.08]'
-                      }`}
-                    >
-                      {multiSelect && (
-                        <button
-                          type="button"
-                          onClick={() => toggleSelectTrack(track.videoId)}
-                          aria-label={`Select ${track.title}`}
-                          className="text-zinc-300 hover:text-rose-400 shrink-0 cursor-pointer"
-                        >
-                          {isSelected ? (
-                            <CheckSquare className="w-4 h-4 text-rose-400" />
-                          ) : (
-                            <Square className="w-4 h-4 text-zinc-500" />
-                          )}
-                        </button>
-                      )}
-
-                      {/* Thumbnail with Play trigger */}
-                      <button
-                        type="button"
-                        onClick={() =>
-                          multiSelect
-                            ? toggleSelectTrack(track.videoId)
-                            : onPlayNow(track)
-                        }
-                        title={multiSelect ? 'Select track' : 'Play now'}
-                        className="relative w-11 h-11 rounded-lg overflow-hidden bg-zinc-900 shrink-0 cursor-pointer"
-                      >
-                        <img
-                          src={track.thumbnailUrl}
-                          alt={track.title}
-                          className="w-full h-full object-cover"
-                        />
-                        {!multiSelect && (
-                          <div className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 flex items-center justify-center transition">
-                            <Play className="w-4 h-4 text-white fill-white" />
-                          </div>
-                        )}
-                      </button>
-
-                      {/* Info */}
-                      <div className="min-w-0 flex-1">
-                        <div className="text-[13px] font-medium text-zinc-100 truncate">
-                          {track.title}
-                        </div>
-                        <div className="text-[11px] text-zinc-400 truncate flex items-center gap-1.5">
-                          <span className="truncate">{track.artist}</span>
-                          {track.durationText !== '0:00' && (
-                            <span className="text-zinc-500 shrink-0 tabular-nums">
-                              • {track.durationText}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Manual Queue Action Buttons */}
-                      {!multiSelect && (
-                        <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => onPlayNext([track])}
-                            title="Play Next (insert right after current song)"
-                            className="hidden sm:inline-flex rounded-lg bg-white/[0.06] hover:bg-white/[0.14] px-2 py-1 text-[11px] font-medium text-zinc-300 transition cursor-pointer"
-                          >
-                            Next
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onAddToQueue([track])}
-                            title="Add to end of your personal queue"
-                            className="inline-flex items-center gap-1 rounded-lg bg-rose-500/20 hover:bg-rose-500 border border-rose-500/30 hover:border-rose-400 px-2 py-1 text-[11px] font-semibold text-rose-200 hover:text-white transition cursor-pointer"
-                          >
-                            <Plus className="w-3 h-3" />
-                            <span>Queue</span>
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
+                {results.map((track) => (
+                  <TrackResultRow
+                    key={track.videoId}
+                    track={track}
+                    multiSelect={multiSelect}
+                    isSelected={selectedIds.has(track.videoId)}
+                    onToggleSelect={toggleSelectTrack}
+                    onPlayNow={onPlayNow}
+                    onPlayNext={onPlayNext}
+                    onAddToQueue={onAddToQueue}
+                  />
+                ))}
               </div>
             )}
           </>

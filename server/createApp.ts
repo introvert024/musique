@@ -36,6 +36,24 @@ export function createApp() {
     }
   });
 
+  app.get('/api/search-playlists', async (req, res) => {
+    const q = typeof req.query.q === 'string' ? req.query.q : '';
+    const mode = req.query.mode === 'youtube' ? 'youtube' : 'ytmusic';
+
+    if (!q.trim()) {
+      res.json({ query: '', mode, playlists: [] });
+      return;
+    }
+
+    try {
+      const data = await youtubeService.searchPlaylists(q, mode);
+      res.json(data);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Playlist search failed';
+      res.status(500).json({ error: message });
+    }
+  });
+
   app.get('/api/suggest', async (req, res) => {
     const q = typeof req.query.q === 'string' ? req.query.q : '';
     if (!q.trim()) {

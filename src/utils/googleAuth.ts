@@ -1,4 +1,8 @@
-import { formatDuration, getVideoThumbnailUrls } from '../../shared/url.js';
+import {
+  formatDuration,
+  getVideoThumbnailUrls,
+  parseIsoDurationSeconds,
+} from '../../shared/url.js';
 import type {
   GoogleUserProfile,
   Track,
@@ -241,110 +245,315 @@ export function signOutGoogle(): void {
   }
 }
 
+export const LIKED_PLAYLIST_ID = '__LIKED__';
+
+async function readGoogleApiError(res: Response, fallback: string): Promise<string> {
+  const errBody = (await res.json().catch(() => ({}))) as {
+    error?: { message?: string };
+  };
+  return errBody.error?.message || fallback;
+}
+
+function mapSnippetToTrack(params: {
+  videoId: string;
+  title?: string;
+  artist?: string;
+  thumb?: string;
+  durationSeconds?: number;
+}): Track {
+  const { videoId, title, artist, thumb, durationSeconds = 0 } = params;
+  const thumbs = getVideoThumbnailUrls(videoId);
+  const resolvedThumb = thumb || thumbs.hq;
+  return {
+    videoId,
+    title: title || `Video (${videoId})`,
+    artist: artist?.replace(/\s*-\s*Topic$/, '') || 'YouTube',
+    durationSeconds,
+    durationText: formatDuration(durationSeconds),
+    thumbnailUrl: resolvedThumb,
+    artworkUrl: thumbs.maxres,
+    videoThumbUrl: resolvedThumb,
+    source: 'ytmusic',
+  };
+}
+
+async function hydrateTrackDurations(
+  accessToken: string,
+  tracks: Track[]
+): Promise<Track[]> {
+  if (tracks.length === 0) return tracks;
+  const durationMap = new Map<string, number>();
+
+  for (let i = 0; i < tracks.length; i += 50) {
+    const ids = tracks
+      .slice(i, i + 50)
+      .map((t) => t.videoId)
+      .join(',');
+    try {
+      const res = await fetch(
+        `https://www.googleapis.com/youtube/v3/videos?part=contentDetails&id=${encodeURIComponent(ids)}`,
+        { headers: { Authorization: `Bearer ${accessToken}` } }
+      );
+      if (!res.ok) break;
+      const body = (await res.json()) as {
+        items?: Array<{ id?: string; contentDetails?: { duration?: string } }>;
+      };
+      for (const item of body.items || []) {
+        if (!item.id) continue;
+        const secs = parseIsoDurationSeconds(item.contentDetails?.duration);
+        if (secs > 0) durationMap.set(item.id, secs);
+      }
+    } catch {
+      break;
+    }
+  }
+
+  return tracks.map((t) => {
+    const secs = durationMap.get(t.videoId);
+    if (!secs) return t;
+    return {
+      ...t,
+      durationSeconds: secs,
+      durationText: formatDuration(secs),
+    };
+  });
+}
+
 export async function fetchUserYouTubePlaylists(
   accessToken: string
 ): Promise<YouTubePlaylistSummary[]> {
-  const res = await fetch(
-    'https://www.googleapis.com/youtube/v3/playlists?part=snippet,contentDetails&mine=true&maxResults=25',
-    {
-      headers: { Authorization: `Bearer ${accessToken}` },
-    }
-  );
-  if (!res.ok) {
-    const errBody = (await res.json().catch(() => ({}))) as {
-      error?: { message?: string };
-    };
-    throw new Error(
-      errBody.error?.message ||
-        'Could not access your YouTube playlists. Grant YouTube read-only access when signing in.'
+  const playlists: YouTubePlaylistSummary[] = [];
+  let pageToken: string | undefined;
+
+  for (let page = 0; page < 3; page += 1) {
+    const qs = new URLSearchParams({
+      part: 'snippet,contentDetails,status',
+      mine: 'true',
+      maxResults: '50',
+    });
+    if (pageToken) qs.set('pageToken', pageToken);
+
+    const res = await fetch(
+      `https://www.googleapis.com/youtube/v3/playlists?${qs.toString()}`,
+      { headers: { Authorization: `Bearer ${accessToken}` } }
     );
+    if (!res.ok) {
+      throw new Error(
+        await readGoogleApiError(
+          res,
+          'Could not access your YouTube playlists. Grant YouTube read-only access when signing in.'
+        )
+      );
+    }
+
+    const data = (await res.json()) as {
+      nextPageToken?: string;
+      items?: Array<{
+        id: string;
+        snippet?: {
+          title?: string;
+          channelTitle?: string;
+          thumbnails?: {
+            high?: { url?: string };
+            medium?: { url?: string };
+            default?: { url?: string };
+          };
+        };
+        contentDetails?: { itemCount?: number };
+        status?: { privacyStatus?: string };
+      }>;
+    };
+
+    for (const pl of data.items || []) {
+      playlists.push({
+        id: pl.id,
+        title: pl.snippet?.title || 'Untitled Playlist',
+        itemCount: pl.contentDetails?.itemCount ?? 0,
+        thumbnailUrl:
+          pl.snippet?.thumbnails?.high?.url ||
+          pl.snippet?.thumbnails?.medium?.url ||
+          pl.snippet?.thumbnails?.default?.url,
+        author: pl.snippet?.channelTitle || 'Your Library',
+        privacyStatus: pl.status?.privacyStatus,
+        source: 'google',
+      });
+    }
+
+    pageToken = data.nextPageToken;
+    if (!pageToken) break;
   }
 
-  const data = (await res.json()) as {
-    items?: Array<{
-      id: string;
-      snippet?: {
-        title?: string;
-        thumbnails?: {
-          high?: { url?: string };
-          medium?: { url?: string };
-          default?: { url?: string };
-        };
+  // Also expose the user's Liked Music & Videos feed at the top if accessible
+  try {
+    const likedRes = await fetch(
+      'https://www.googleapis.com/youtube/v3/videos?part=snippet&myRating=like&maxResults=1',
+      { headers: { Authorization: `Bearer ${accessToken}` } }
+    );
+    if (likedRes.ok) {
+      const likedData = (await likedRes.json()) as {
+        pageInfo?: { totalResults?: number };
+        items?: Array<{
+          snippet?: {
+            thumbnails?: {
+              high?: { url?: string };
+              medium?: { url?: string };
+              default?: { url?: string };
+            };
+          };
+        }>;
       };
-      contentDetails?: { itemCount?: number };
-    }>;
-  };
+      const firstThumb =
+        likedData.items?.[0]?.snippet?.thumbnails?.high?.url ||
+        likedData.items?.[0]?.snippet?.thumbnails?.medium?.url ||
+        likedData.items?.[0]?.snippet?.thumbnails?.default?.url;
+      playlists.unshift({
+        id: LIKED_PLAYLIST_ID,
+        title: 'Liked Music & Videos',
+        itemCount: likedData.pageInfo?.totalResults ?? 0,
+        thumbnailUrl: firstThumb,
+        author: 'YouTube & YT Music Likes',
+        privacyStatus: 'private',
+        source: 'google',
+        isLikedPlaylist: true,
+      });
+    }
+  } catch {
+    // Non-fatal if liked count query fails
+  }
 
-  return (data.items || []).map((pl) => ({
-    id: pl.id,
-    title: pl.snippet?.title || 'Untitled Playlist',
-    itemCount: pl.contentDetails?.itemCount ?? 0,
-    thumbnailUrl:
-      pl.snippet?.thumbnails?.high?.url ||
-      pl.snippet?.thumbnails?.medium?.url ||
-      pl.snippet?.thumbnails?.default?.url,
-  }));
+  return playlists;
 }
 
 export async function fetchYouTubePlaylistTracks(
   accessToken: string,
   playlistId: string
 ): Promise<Track[]> {
-  const res = await fetch(
-    `https://www.googleapis.com/youtube/v3/playlistItems?part=snippet,contentDetails&playlistId=${encodeURIComponent(playlistId)}&maxResults=50`,
-    {
-      headers: { Authorization: `Bearer ${accessToken}` },
-    }
-  );
-  if (!res.ok) {
-    throw new Error('Failed to load tracks from your YouTube playlist');
-  }
+  if (playlistId === LIKED_PLAYLIST_ID) {
+    const likedTracks: Track[] = [];
+    let pageToken: string | undefined;
 
-  const data = (await res.json()) as {
-    items?: Array<{
-      snippet?: {
-        title?: string;
-        videoOwnerChannelTitle?: string;
-        channelTitle?: string;
-        resourceId?: { videoId?: string };
-        thumbnails?: {
-          high?: { url?: string };
-          medium?: { url?: string };
-          default?: { url?: string };
-        };
+    for (let page = 0; page < 3; page += 1) {
+      const qs = new URLSearchParams({
+        part: 'snippet,contentDetails',
+        myRating: 'like',
+        maxResults: '50',
+      });
+      if (pageToken) qs.set('pageToken', pageToken);
+
+      const res = await fetch(
+        `https://www.googleapis.com/youtube/v3/videos?${qs.toString()}`,
+        { headers: { Authorization: `Bearer ${accessToken}` } }
+      );
+      if (!res.ok) {
+        throw new Error(
+          await readGoogleApiError(res, 'Failed to load your liked tracks')
+        );
+      }
+      const data = (await res.json()) as {
+        nextPageToken?: string;
+        items?: Array<{
+          id?: string;
+          snippet?: {
+            title?: string;
+            channelTitle?: string;
+            thumbnails?: {
+              high?: { url?: string };
+              medium?: { url?: string };
+              default?: { url?: string };
+            };
+          };
+          contentDetails?: { duration?: string };
+        }>;
       };
-      contentDetails?: { videoId?: string };
-    }>;
-  };
+
+      for (const item of data.items || []) {
+        if (!item.id) continue;
+        likedTracks.push(
+          mapSnippetToTrack({
+            videoId: item.id,
+            title: item.snippet?.title,
+            artist: item.snippet?.channelTitle,
+            thumb:
+              item.snippet?.thumbnails?.high?.url ||
+              item.snippet?.thumbnails?.medium?.url ||
+              item.snippet?.thumbnails?.default?.url,
+            durationSeconds: parseIsoDurationSeconds(item.contentDetails?.duration),
+          })
+        );
+      }
+
+      pageToken = data.nextPageToken;
+      if (!pageToken) break;
+    }
+
+    return likedTracks;
+  }
 
   const tracks: Track[] = [];
-  for (const item of data.items || []) {
-    const videoId =
-      item.contentDetails?.videoId || item.snippet?.resourceId?.videoId;
-    if (!videoId) continue;
-    const title = item.snippet?.title || `Video (${videoId})`;
-    if (title === 'Deleted video' || title === 'Private video') continue;
+  let pageToken: string | undefined;
 
-    const thumbs = getVideoThumbnailUrls(videoId);
-    const thumb =
-      item.snippet?.thumbnails?.high?.url ||
-      item.snippet?.thumbnails?.medium?.url ||
-      thumbs.hq;
-
-    tracks.push({
-      videoId,
-      title,
-      artist:
-        item.snippet?.videoOwnerChannelTitle?.replace(/\s*-\s*Topic$/, '') ||
-        item.snippet?.channelTitle ||
-        'YouTube',
-      durationSeconds: 0,
-      durationText: formatDuration(0),
-      thumbnailUrl: thumb,
-      artworkUrl: thumbs.maxres,
-      videoThumbUrl: thumb,
-      source: 'ytmusic',
+  for (let page = 0; page < 3; page += 1) {
+    const qs = new URLSearchParams({
+      part: 'snippet,contentDetails',
+      playlistId,
+      maxResults: '50',
     });
+    if (pageToken) qs.set('pageToken', pageToken);
+
+    const res = await fetch(
+      `https://www.googleapis.com/youtube/v3/playlistItems?${qs.toString()}`,
+      { headers: { Authorization: `Bearer ${accessToken}` } }
+    );
+    if (!res.ok) {
+      throw new Error(
+        await readGoogleApiError(
+          res,
+          'Failed to load tracks from your YouTube playlist'
+        )
+      );
+    }
+
+    const data = (await res.json()) as {
+      nextPageToken?: string;
+      items?: Array<{
+        snippet?: {
+          title?: string;
+          videoOwnerChannelTitle?: string;
+          channelTitle?: string;
+          resourceId?: { videoId?: string };
+          thumbnails?: {
+            high?: { url?: string };
+            medium?: { url?: string };
+            default?: { url?: string };
+          };
+        };
+        contentDetails?: { videoId?: string };
+      }>;
+    };
+
+    for (const item of data.items || []) {
+      const videoId =
+        item.contentDetails?.videoId || item.snippet?.resourceId?.videoId;
+      if (!videoId) continue;
+      const title = item.snippet?.title || `Video (${videoId})`;
+      if (title === 'Deleted video' || title === 'Private video') continue;
+
+      tracks.push(
+        mapSnippetToTrack({
+          videoId,
+          title,
+          artist: item.snippet?.videoOwnerChannelTitle || item.snippet?.channelTitle,
+          thumb:
+            item.snippet?.thumbnails?.high?.url ||
+            item.snippet?.thumbnails?.medium?.url ||
+            item.snippet?.thumbnails?.default?.url,
+        })
+      );
+    }
+
+    pageToken = data.nextPageToken;
+    if (!pageToken) break;
   }
-  return tracks;
+
+  return hydrateTrackDurations(accessToken, tracks);
 }

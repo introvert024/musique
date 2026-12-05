@@ -53,11 +53,24 @@ export interface GoogleUserProfile {
   picture?: string;
 }
 
+export type PlaylistProviderSource = 'google' | 'ytmusic' | 'youtube';
+
 export interface YouTubePlaylistSummary {
   id: string;
   title: string;
   itemCount: number;
   thumbnailUrl?: string;
+  author?: string;
+  privacyStatus?: string;
+  source?: PlaylistProviderSource;
+  isLikedPlaylist?: boolean;
+}
+
+export interface PlaylistSearchResponse {
+  query: string;
+  mode: 'ytmusic' | 'youtube';
+  playlists: YouTubePlaylistSummary[];
+  warnings?: string[];
 }
 
 export interface SyncPlaybackSnapshot {

@@ -96,3 +96,13 @@ export function formatDuration(totalSeconds: number): string {
   }
   return `${minutes}:${String(seconds).padStart(2, '0')}`;
 }
+
+export function parseIsoDurationSeconds(iso?: string): number {
+  if (!iso) return 0;
+  const match = iso.trim().match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/i);
+  if (!match) return 0;
+  const hours = Number(match[1] || 0);
+  const mins = Number(match[2] || 0);
+  const secs = Number(match[3] || 0);
+  return hours * 3600 + mins * 60 + secs;
+}

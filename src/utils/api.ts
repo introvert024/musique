@@ -1,5 +1,10 @@
 import { getVideoThumbnailUrls, parseYouTubeInput } from '../../shared/url.js';
-import type { ResolveResponse, SearchResponse, Track } from '../../shared/types.js';
+import type {
+  PlaylistSearchResponse,
+  ResolveResponse,
+  SearchResponse,
+  Track,
+} from '../../shared/types.js';
 
 export async function searchTracks(
   query: string,
@@ -13,6 +18,20 @@ export async function searchTracks(
     throw new Error(err.error || `Search failed (${res.status})`);
   }
   return (await res.json()) as SearchResponse;
+}
+
+export async function searchPublicPlaylists(
+  query: string,
+  mode: 'ytmusic' | 'youtube',
+  signal?: AbortSignal
+): Promise<PlaylistSearchResponse> {
+  const params = new URLSearchParams({ q: query, mode });
+  const res = await fetch(`/api/search-playlists?${params.toString()}`, { signal });
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error || `Playlist search failed (${res.status})`);
+  }
+  return (await res.json()) as PlaylistSearchResponse;
 }
 
 export async function fetchSuggestions(
