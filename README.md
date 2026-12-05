@@ -1,6 +1,6 @@
 # Musique
 
-**Musique** is a YouTube Music web player designed around a **split-screen workspace**, **strictly manual personal queues**, and **multi-display video/artwork playback**.
+**Musique** is a YouTube Music web player designed around a **split-screen workspace**, **strictly manual personal queues**, **Google Account sign-in**, and **multi-display video/artwork playback**.
 
 Unlike YouTube Music's default autoplay radio, **Musique never inserts random or algorithmically suggested tracks** into your queue. Only the songs you explicitly search for, paste, or import will ever play.
 
@@ -16,7 +16,11 @@ Unlike YouTube Music's default autoplay radio, **Musique never inserts random or
   - **Split-Screen Stage**: Embedded in the center pane.
   - **Floating Pop-Out Mini-Player**: Detach into a draggable, resizable in-app floating video/picture player with zero iframe reload or audio interruption.
   - **OS Floating Window (Document PiP)**: Pop out into an always-on-top browser-independent floating window (in supported Chromium browsers).
-  - **Dedicated Display (`/display`)**: Open a dedicated second-screen / detached display window synced over `BroadcastChannel`, with selectable audio routing (`Audio Here` vs. `Audio in Main App`) and fullscreen toggle.
+  - **Dedicated Display (`/display`)**: Open a dedicated second-screen / detached display window synced via `BroadcastChannel`, with selectable audio routing (`Audio Here` vs. `Audio in Main App`) and fullscreen toggle.
+
+- **Google Account Sign-In & Personal Playlists**
+  - Sign in with Google OAuth 2.0 (`Google Identity Services`) to keep queues scoped per Google account profile.
+  - Optionally connect your Google YouTube library (`youtube.readonly`) to import your own YouTube playlists directly into a strict manual Musique queue.
 
 - **Multiple Ways to Create & Manage Personal Queues**
   1. Search **YT Music** or **YT Videos** and use `Play`, `Next`, or `+ Queue`.
@@ -27,7 +31,8 @@ Unlike YouTube Music's default autoplay radio, **Musique never inserts random or
 ## Tech Stack
 
 - **Frontend**: React 19, TypeScript, Vite, Tailwind CSS v4, Lucide Icons
-- **Backend**: Express + `ytmusic-api` + `yt-search` (zero-config search & metadata resolution; no API key required)
+- **Backend / Serverless**: Express (`server/` for local dev & production, `api/index.ts` + `vercel.json` for Vercel) + `ytmusic-api` + `yt-search`
+- **Auth**: Google Identity Services OAuth 2.0
 - **Testing**: Vitest
 
 ## Getting Started
@@ -39,16 +44,28 @@ npm run dev
 
 - Web App: `http://localhost:5173`
 - API Server: `http://localhost:3001`
-- Dedicated Display route: `http://localhost:5173/display` (also launchable directly from the main player bar)
+- Dedicated Display route: `http://localhost:5173/display`
 
-### Production Build
+### Google Sign-In Configuration
+
+Set your Google OAuth 2.0 Web Client ID in `.env` (or in Vercel Project Settings -> Environment Variables):
+
+```env
+GOOGLE_CLIENT_ID=your-client-id.apps.googleusercontent.com
+# Optional build-time variant:
+VITE_GOOGLE_CLIENT_ID=your-client-id.apps.googleusercontent.com
+```
+
+Add your local URL (`http://localhost:5173`, `http://localhost:3001`) and Vercel production URL (`https://<your-app>.vercel.app`) under **Authorized JavaScript origins** in Google Cloud Console.
+
+### Production Build & Vercel Hosting
 
 ```bash
 npm run build
 npm start
 ```
 
-Serves both the compiled frontend (`dist/`) and `/api/*` endpoints from Express on port `3001` (or `process.env.PORT`).
+For Vercel, [vercel.json](vercel.json) configures `vite build`, static output `dist/`, SPA rewrites, and serverless Express routing at [api/index.ts](api/index.ts).
 
 ### Running Tests & Typecheck
 

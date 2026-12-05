@@ -44,6 +44,20 @@ export interface ResolveResponse {
   warnings?: string[];
 }
 
+export interface GoogleUserProfile {
+  sub: string;
+  name: string;
+  email: string;
+  picture?: string;
+}
+
+export interface YouTubePlaylistSummary {
+  id: string;
+  title: string;
+  itemCount: number;
+  thumbnailUrl?: string;
+}
+
 export interface SyncPlaybackSnapshot {
   currentTrack: QueueItem | null;
   currentIndex: number;

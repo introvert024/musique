@@ -29,6 +29,7 @@ import {
 import type {
   DedicatedAudioMode,
   DisplayTarget,
+  GoogleUserProfile,
   MediaViewMode,
   QueueItem,
   RepeatMode,
@@ -37,10 +38,17 @@ import type {
   Track,
 } from '../shared/types.js';
 import { ArtworkDisplay } from './components/ArtworkDisplay.js';
+import { GoogleAuthModal } from './components/GoogleAuthModal.js';
 import { QueuePane } from './components/QueuePane.js';
 import { SearchPane } from './components/SearchPane.js';
 import { StagePane } from './components/StagePane.js';
 import { YouTubeEmbed } from './components/YouTubeEmbed.js';
+import {
+  fetchRuntimeGoogleClientId,
+  loadConfiguredClientId,
+  loadSavedGoogleUser,
+  signOutGoogle,
+} from './utils/googleAuth.js';
 import {
   loadActiveQueue,
   loadRecentSearches,
@@ -69,8 +77,21 @@ export function App() {
   const pipPlayerRef = useRef<YTPlayerInstance | null>(null);
 
   const initialSettings = useMemo(() => loadSettings(), []);
-  const [queueState, setQueueState] = useState<QueueState>(() => loadActiveQueue());
-  const [savedQueues, setSavedQueues] = useState<SavedQueue[]>(() => loadSavedQueues());
+  const [googleUser, setGoogleUser] = useState<GoogleUserProfile | null>(() =>
+    loadSavedGoogleUser()
+  );
+  const [googleClientId, setGoogleClientId] = useState<string>(() =>
+    loadConfiguredClientId()
+  );
+  const [showAuthModal, setShowAuthModal] = useState<boolean>(false);
+
+  const accountScope = googleUser ? `user:${googleUser.sub}` : 'guest';
+  const [queueState, setQueueState] = useState<QueueState>(() =>
+    loadActiveQueue(googleUser ? `user:${googleUser.sub}` : 'guest')
+  );
+  const [savedQueues, setSavedQueues] = useState<SavedQueue[]>(() =>
+    loadSavedQueues(googleUser ? `user:${googleUser.sub}` : 'guest')
+  );
   const [activeQueueName, setActiveQueueName] = useState<string>('Personal Queue');
   const [recentSearches, setRecentSearches] = useState<string[]>(() =>
     loadRecentSearches()
@@ -167,14 +188,21 @@ export function App() {
     queueEnded,
   };
 
-  // Persist active queue, saved queues, and settings
+  // Fetch runtime Google Client ID from /api/config (for Vercel runtime env vars)
   useEffect(() => {
-    saveActiveQueue(queueState);
-  }, [queueState]);
+    void fetchRuntimeGoogleClientId().then((id) => {
+      if (id) setGoogleClientId(id);
+    });
+  }, []);
+
+  // Persist active queue, saved queues, and settings scoped to signed-in Google account
+  useEffect(() => {
+    saveActiveQueue(queueState, accountScope);
+  }, [queueState, accountScope]);
 
   useEffect(() => {
-    saveSavedQueues(savedQueues);
-  }, [savedQueues]);
+    saveSavedQueues(savedQueues, accountScope);
+  }, [savedQueues, accountScope]);
 
   useEffect(() => {
     saveSettings({
@@ -1048,39 +1076,77 @@ export function App() {
           </div>
         )}
 
-        {/* Quick Status / Reset Layout */}
-        <div className="hidden lg:flex items-center gap-2 text-xs text-zinc-400">
-          <span>
-            Display:{' '}
-            <strong className="text-zinc-200 capitalize">
-              {displayTarget === 'stage'
-                ? 'Split Screen'
-                : displayTarget === 'popout'
-                  ? 'Floating Pop-Out'
-                  : displayTarget === 'pip'
-                    ? 'OS Window'
-                    : 'Dedicated Display'}
-            </strong>
-          </span>
-          <span className="text-zinc-700">•</span>
-          <span>
-            Mode:{' '}
-            <strong className="text-zinc-200">
-              {mediaView === 'video' ? 'Video' : 'Picture'}
-            </strong>
-          </span>
-          {(leftWidthPct !== 30 || rightWidthPct !== 28) && (
-            <button
-              type="button"
-              onClick={() => {
-                setLeftWidthPct(30);
-                setRightWidthPct(28);
-              }}
-              className="ml-1 rounded-md bg-white/[0.05] hover:bg-white/[0.1] px-2 py-0.5 text-[11px] text-zinc-300 cursor-pointer"
-            >
-              Reset Split
-            </button>
-          )}
+        {/* Quick Status + Google Account Sign-In */}
+        <div className="flex items-center gap-2.5 text-xs text-zinc-400">
+          <div className="hidden lg:flex items-center gap-2">
+            <span>
+              Display:{' '}
+              <strong className="text-zinc-200 capitalize">
+                {displayTarget === 'stage'
+                  ? 'Split Screen'
+                  : displayTarget === 'popout'
+                    ? 'Floating Pop-Out'
+                    : displayTarget === 'pip'
+                      ? 'OS Window'
+                      : 'Dedicated Display'}
+              </strong>
+            </span>
+            <span className="text-zinc-700">•</span>
+            <span>
+              Mode:{' '}
+              <strong className="text-zinc-200">
+                {mediaView === 'video' ? 'Video' : 'Picture'}
+              </strong>
+            </span>
+            {(leftWidthPct !== 30 || rightWidthPct !== 28) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setLeftWidthPct(30);
+                  setRightWidthPct(28);
+                }}
+                className="ml-1 rounded-md bg-white/[0.05] hover:bg-white/[0.1] px-2 py-0.5 text-[11px] text-zinc-300 cursor-pointer"
+              >
+                Reset Split
+              </button>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowAuthModal(true)}
+            className={`inline-flex items-center gap-2 rounded-full border px-2.5 py-1 text-xs font-medium transition cursor-pointer ${
+              googleUser
+                ? 'bg-white/[0.07] hover:bg-white/[0.12] border-white/15 text-zinc-100'
+                : 'bg-white hover:bg-zinc-100 border-white text-zinc-900 font-semibold shadow-sm'
+            }`}
+          >
+            {googleUser ? (
+              <>
+                {googleUser.picture ? (
+                  <img
+                    src={googleUser.picture}
+                    alt={googleUser.name}
+                    referrerPolicy="no-referrer"
+                    className="w-4 h-4 rounded-full object-cover"
+                  />
+                ) : (
+                  <span className="w-4 h-4 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center">
+                    {googleUser.name[0]?.toUpperCase() || 'G'}
+                  </span>
+                )}
+                <span className="max-w-[110px] truncate">{googleUser.name}</span>
+              </>
+            ) : (
+              <>
+                <span className="w-4 h-4 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center">
+                  G
+                </span>
+                <span className="hidden sm:inline">Sign in with Google</span>
+                <span className="sm:hidden">Sign in</span>
+              </>
+            )}
+          </button>
         </div>
       </header>
 
@@ -1460,6 +1526,37 @@ export function App() {
           )}
         </div>
       )}
+
+      {/* Google Sign-In & YouTube Library Modal */}
+      <GoogleAuthModal
+        open={showAuthModal}
+        user={googleUser}
+        clientId={googleClientId}
+        onClose={() => setShowAuthModal(false)}
+        onClientIdChange={(id) => setGoogleClientId(id)}
+        onSignedIn={(user) => {
+          const scope = `user:${user.sub}`;
+          const existingAccountQueue = loadActiveQueue(scope);
+          const existingSaved = loadSavedQueues(scope);
+          setGoogleUser(user);
+          if (existingAccountQueue.items.length > 0) {
+            setQueueState(existingAccountQueue);
+          }
+          setSavedQueues(existingSaved);
+          showToast(`Signed in as ${user.name}`);
+        }}
+        onSignOut={() => {
+          signOutGoogle();
+          setGoogleUser(null);
+          setQueueState(loadActiveQueue('guest'));
+          setSavedQueues(loadSavedQueues('guest'));
+          setIsPlaying(false);
+          showToast('Signed out to Guest Mode');
+        }}
+        onImportPlaylistTracks={(playlistTitle, tracks) => {
+          handleCreateQueueFromTracks(playlistTitle, tracks);
+        }}
+      />
 
       {/* Toast Notification */}
       {toast && (

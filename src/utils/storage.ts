@@ -43,9 +43,14 @@ function safeParse<T>(raw: string | null, fallback: T): T {
   }
 }
 
-export function loadActiveQueue(): QueueState {
+function scopedKey(baseKey: string, accountScope?: string): string {
+  if (!accountScope || accountScope === 'guest') return baseKey;
+  return `${baseKey}.${accountScope}`;
+}
+
+export function loadActiveQueue(accountScope?: string): QueueState {
   const parsed = safeParse<QueueState | null>(
-    localStorage.getItem(STORAGE_KEYS.activeQueue),
+    localStorage.getItem(scopedKey(STORAGE_KEYS.activeQueue, accountScope)),
     null
   );
   if (!parsed || !Array.isArray(parsed.items)) {
@@ -62,25 +67,31 @@ export function loadActiveQueue(): QueueState {
   return { items: parsed.items, currentIndex };
 }
 
-export function saveActiveQueue(state: QueueState): void {
+export function saveActiveQueue(state: QueueState, accountScope?: string): void {
   try {
-    localStorage.setItem(STORAGE_KEYS.activeQueue, JSON.stringify(state));
+    localStorage.setItem(
+      scopedKey(STORAGE_KEYS.activeQueue, accountScope),
+      JSON.stringify(state)
+    );
   } catch {
     // Ignore storage quota errors
   }
 }
 
-export function loadSavedQueues(): SavedQueue[] {
+export function loadSavedQueues(accountScope?: string): SavedQueue[] {
   const parsed = safeParse<SavedQueue[]>(
-    localStorage.getItem(STORAGE_KEYS.savedQueues),
+    localStorage.getItem(scopedKey(STORAGE_KEYS.savedQueues, accountScope)),
     []
   );
   return Array.isArray(parsed) ? parsed : [];
 }
 
-export function saveSavedQueues(queues: SavedQueue[]): void {
+export function saveSavedQueues(queues: SavedQueue[], accountScope?: string): void {
   try {
-    localStorage.setItem(STORAGE_KEYS.savedQueues, JSON.stringify(queues));
+    localStorage.setItem(
+      scopedKey(STORAGE_KEYS.savedQueues, accountScope),
+      JSON.stringify(queues)
+    );
   } catch {
     // Ignore storage quota errors
   }
