@@ -1,0 +1,195 @@
+import type {
+  DedicatedAudioMode,
+  MediaViewMode,
+  QueueItem,
+  RepeatMode,
+  SavedQueue,
+} from '../../shared/types.js';
+import type { QueueState } from '../../shared/queueEngine.js';
+
+const STORAGE_KEYS = {
+  activeQueue: 'musique.activeQueue.v1',
+  savedQueues: 'musique.savedQueues.v1',
+  settings: 'musique.settings.v1',
+  recentSearches: 'musique.recentSearches.v1',
+} as const;
+
+export interface PersistedSettings {
+  mediaView: MediaViewMode;
+  repeatMode: RepeatMode;
+  volume: number;
+  muted: boolean;
+  dedicatedAudioMode: DedicatedAudioMode;
+  leftWidthPercent: number;
+  rightWidthPercent: number;
+}
+
+export const DEFAULT_SETTINGS: PersistedSettings = {
+  mediaView: 'video',
+  repeatMode: 'off',
+  volume: 85,
+  muted: false,
+  dedicatedAudioMode: 'transfer',
+  leftWidthPercent: 30,
+  rightWidthPercent: 28,
+};
+
+function safeParse<T>(raw: string | null, fallback: T): T {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export function loadActiveQueue(): QueueState {
+  const parsed = safeParse<QueueState | null>(
+    localStorage.getItem(STORAGE_KEYS.activeQueue),
+    null
+  );
+  if (!parsed || !Array.isArray(parsed.items)) {
+    return { items: [], currentIndex: -1 };
+  }
+  const currentIndex =
+    typeof parsed.currentIndex === 'number' &&
+    parsed.currentIndex >= -1 &&
+    parsed.currentIndex < parsed.items.length
+      ? parsed.currentIndex
+      : parsed.items.length > 0
+        ? 0
+        : -1;
+  return { items: parsed.items, currentIndex };
+}
+
+export function saveActiveQueue(state: QueueState): void {
+  try {
+    localStorage.setItem(STORAGE_KEYS.activeQueue, JSON.stringify(state));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadSavedQueues(): SavedQueue[] {
+  const parsed = safeParse<SavedQueue[]>(
+    localStorage.getItem(STORAGE_KEYS.savedQueues),
+    []
+  );
+  return Array.isArray(parsed) ? parsed : [];
+}
+
+export function saveSavedQueues(queues: SavedQueue[]): void {
+  try {
+    localStorage.setItem(STORAGE_KEYS.savedQueues, JSON.stringify(queues));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadSettings(): PersistedSettings {
+  const parsed = safeParse<Partial<PersistedSettings>>(
+    localStorage.getItem(STORAGE_KEYS.settings),
+    {}
+  );
+  return { ...DEFAULT_SETTINGS, ...parsed };
+}
+
+export function saveSettings(settings: PersistedSettings): void {
+  try {
+    localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(settings));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadRecentSearches(): string[] {
+  const parsed = safeParse<string[]>(
+    localStorage.getItem(STORAGE_KEYS.recentSearches),
+    []
+  );
+  return Array.isArray(parsed) ? parsed.slice(0, 8) : [];
+}
+
+export function saveRecentSearches(queries: string[]): void {
+  try {
+    localStorage.setItem(
+      STORAGE_KEYS.recentSearches,
+      JSON.stringify(queries.slice(0, 8))
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function exportQueueJson(name: string, items: QueueItem[]): string {
+  return JSON.stringify(
+    {
+      app: 'musique',
+      version: 1,
+      name,
+      exportedAt: new Date().toISOString(),
+      items,
+    },
+    null,
+    2
+  );
+}
+
+export function parseImportedQueueJson(raw: string): {
+  name: string;
+  items: QueueItem[];
+} | null {
+  try {
+    const parsed = JSON.parse(raw) as {
+      name?: unknown;
+      items?: unknown;
+    };
+    if (!parsed || !Array.isArray(parsed.items)) return null;
+    const validItems: QueueItem[] = [];
+    for (const item of parsed.items) {
+      if (
+        item &&
+        typeof item === 'object' &&
+        typeof (item as QueueItem).videoId === 'string' &&
+        typeof (item as QueueItem).title === 'string'
+      ) {
+        const q = item as QueueItem;
+        validItems.push({
+          videoId: q.videoId,
+          title: q.title,
+          artist: typeof q.artist === 'string' ? q.artist : 'Unknown Artist',
+          album: typeof q.album === 'string' ? q.album : undefined,
+          durationSeconds:
+            typeof q.durationSeconds === 'number' ? q.durationSeconds : 0,
+          durationText:
+            typeof q.durationText === 'string' ? q.durationText : '0:00',
+          thumbnailUrl:
+            typeof q.thumbnailUrl === 'string'
+              ? q.thumbnailUrl
+              : `https://i.ytimg.com/vi/${q.videoId}/hqdefault.jpg`,
+          artworkUrl:
+            typeof q.artworkUrl === 'string'
+              ? q.artworkUrl
+              : `https://i.ytimg.com/vi/${q.videoId}/maxresdefault.jpg`,
+          videoThumbUrl:
+            typeof q.videoThumbUrl === 'string'
+              ? q.videoThumbUrl
+              : `https://i.ytimg.com/vi/${q.videoId}/hqdefault.jpg`,
+          source: q.source || 'youtube',
+          queueItemId: `${q.videoId}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          addedAt: Date.now(),
+        });
+      }
+    }
+    if (validItems.length === 0) return null;
+    return {
+      name:
+        typeof parsed.name === 'string' && parsed.name.trim()
+          ? parsed.name.trim()
+          : 'Imported Queue',
+      items: validItems,
+    };
+  } catch {
+    return null;
+  }
+}

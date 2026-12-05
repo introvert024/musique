@@ -1,0 +1,438 @@
+import { useState } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Download,
+  FolderPlus,
+  GripVertical,
+  ListMusic,
+  Lock,
+  Plus,
+  Repeat,
+  Repeat1,
+  Save,
+  Shuffle,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import { formatDuration } from '../../shared/url.js';
+import type { QueueItem, RepeatMode, SavedQueue } from '../../shared/types.js';
+import { exportQueueJson, parseImportedQueueJson } from '../utils/storage.js';
+
+interface QueuePaneProps {
+  items: QueueItem[];
+  currentIndex: number;
+  repeatMode: RepeatMode;
+  savedQueues: SavedQueue[];
+  activeQueueName: string;
+  onSelectTrack: (index: number) => void;
+  onRemoveItem: (queueItemId: string) => void;
+  onReorderItem: (fromIndex: number, toIndex: number) => void;
+  onClearQueue: () => void;
+  onShuffleOwnQueue: () => void;
+  onCycleRepeat: () => void;
+  onSaveQueueAs: (name: string) => void;
+  onLoadSavedQueue: (saved: SavedQueue, mode: 'replace' | 'append') => void;
+  onDeleteSavedQueue: (id: string) => void;
+  onStartEmptyQueue: () => void;
+  onImportQueue: (name: string, items: QueueItem[]) => void;
+}
+
+export function QueuePane({
+  items,
+  currentIndex,
+  repeatMode,
+  savedQueues,
+  activeQueueName,
+  onSelectTrack,
+  onRemoveItem,
+  onReorderItem,
+  onClearQueue,
+  onShuffleOwnQueue,
+  onCycleRepeat,
+  onSaveQueueAs,
+  onLoadSavedQueue,
+  onDeleteSavedQueue,
+  onStartEmptyQueue,
+  onImportQueue,
+}: QueuePaneProps) {
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [dropIndex, setDropIndex] = useState<number | null>(null);
+  const [showBuilderMenu, setShowBuilderMenu] = useState(false);
+  const [saveName, setSaveName] = useState('');
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [importText, setImportText] = useState('');
+  const [importError, setImportError] = useState<string | null>(null);
+
+  const totalSeconds = items.reduce((sum, item) => sum + (item.durationSeconds || 0), 0);
+
+  const handleExportDownload = () => {
+    const json = exportQueueJson(activeQueueName, items);
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${activeQueueName.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'musique-queue'}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportSubmit = () => {
+    const parsed = parseImportedQueueJson(importText);
+    if (!parsed) {
+      setImportError('Invalid queue JSON. Paste an exported Musique queue JSON.');
+      return;
+    }
+    onImportQueue(parsed.name, parsed.items);
+    setImportText('');
+    setImportError(null);
+    setShowImportModal(false);
+  };
+
+  return (
+    <section className="flex flex-col h-full min-h-0 bg-[#0d0d14]/90 border-l border-white/[0.07]">
+      {/* Header */}
+      <div className="px-4 pt-3.5 pb-3 border-b border-white/[0.07] space-y-2.5 shrink-0">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h2 className="font-display text-sm font-bold tracking-wide uppercase text-zinc-200 flex items-center gap-2">
+              <ListMusic className="w-4 h-4 text-rose-400" />
+              Music Queue
+            </h2>
+            <p className="text-[11px] text-emerald-300/90 mt-0.5 flex items-center gap-1">
+              <Lock className="w-3 h-3 shrink-0" />
+              <span>Personal only — zero random autoplay</span>
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowBuilderMenu((v) => !v)}
+            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium border transition cursor-pointer ${
+              showBuilderMenu
+                ? 'bg-rose-500/20 border-rose-400/40 text-rose-200'
+                : 'bg-white/[0.05] hover:bg-white/[0.09] border-white/10 text-zinc-200'
+            }`}
+          >
+            <FolderPlus className="w-3.5 h-3.5" />
+            <span>Queues</span>
+          </button>
+        </div>
+
+        {/* Queue Builder / Saved Queues Drawer */}
+        {showBuilderMenu && (
+          <div className="rounded-xl border border-white/10 bg-black/50 p-3 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-zinc-200">
+                Create & Manage Personal Queues
+              </span>
+              <button
+                type="button"
+                onClick={onStartEmptyQueue}
+                className="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/15 px-2 py-1 text-[11px] font-medium text-zinc-100 cursor-pointer"
+              >
+                <Plus className="w-3 h-3" />
+                <span>New Empty</span>
+              </button>
+            </div>
+
+            {/* Save Current Queue */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!saveName.trim() || items.length === 0) return;
+                onSaveQueueAs(saveName.trim());
+                setSaveName('');
+              }}
+              className="flex items-center gap-1.5"
+            >
+              <input
+                type="text"
+                value={saveName}
+                onChange={(e) => setSaveName(e.target.value)}
+                placeholder="Save current queue as..."
+                className="flex-1 rounded-lg bg-white/[0.06] border border-white/10 px-2.5 py-1.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-rose-400/50"
+              />
+              <button
+                type="submit"
+                disabled={!saveName.trim() || items.length === 0}
+                className="inline-flex items-center gap-1 rounded-lg bg-rose-500 hover:bg-rose-400 disabled:opacity-40 px-2.5 py-1.5 text-xs font-semibold text-white cursor-pointer"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>Save</span>
+              </button>
+            </form>
+
+            {/* Saved Queues List */}
+            {savedQueues.length > 0 ? (
+              <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+                {savedQueues.map((sq) => (
+                  <div
+                    key={sq.id}
+                    className="flex items-center justify-between gap-2 rounded-lg bg-white/[0.04] px-2.5 py-1.5 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-medium text-zinc-100 truncate">
+                        {sq.name}
+                      </div>
+                      <div className="text-[10px] text-zinc-400">
+                        {sq.items.length} tracks
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => onLoadSavedQueue(sq, 'replace')}
+                        className="rounded bg-rose-500/20 hover:bg-rose-500 px-2 py-0.5 text-[11px] text-rose-200 hover:text-white transition cursor-pointer"
+                      >
+                        Load
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onLoadSavedQueue(sq, 'append')}
+                        title="Append to current queue"
+                        className="rounded bg-white/10 hover:bg-white/20 px-2 py-0.5 text-[11px] text-zinc-200 transition cursor-pointer"
+                      >
+                        +Add
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteSavedQueue(sq.id)}
+                        aria-label={`Delete ${sq.name}`}
+                        className="p-1 text-zinc-500 hover:text-rose-400 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-[11px] text-zinc-500">
+                No saved queues yet. Add songs and save a named queue anytime.
+              </p>
+            )}
+
+            {/* Export / Import */}
+            <div className="flex items-center gap-2 pt-1 border-t border-white/[0.06]">
+              <button
+                type="button"
+                disabled={items.length === 0}
+                onClick={handleExportDownload}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] disabled:opacity-40 py-1.5 text-[11px] text-zinc-300 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Export JSON</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowImportModal((v) => !v)}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] py-1.5 text-[11px] text-zinc-300 cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Import JSON</span>
+              </button>
+            </div>
+
+            {showImportModal && (
+              <div className="space-y-2 pt-1">
+                <textarea
+                  rows={3}
+                  value={importText}
+                  onChange={(e) => setImportText(e.target.value)}
+                  placeholder="Paste exported Musique JSON here..."
+                  className="w-full rounded-lg bg-black/60 border border-white/10 p-2 text-[11px] font-mono text-zinc-200 focus:outline-none"
+                />
+                {importError && (
+                  <p className="text-[11px] text-rose-300">{importError}</p>
+                )}
+                <button
+                  type="button"
+                  onClick={handleImportSubmit}
+                  className="w-full rounded-lg bg-rose-500 hover:bg-rose-400 py-1.5 text-xs font-semibold text-white cursor-pointer"
+                >
+                  Load Imported Queue
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Queue Controls Bar */}
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <span className="text-zinc-400 truncate">
+            <span className="font-medium text-zinc-200">{activeQueueName}</span> •{' '}
+            {items.length} {items.length === 1 ? 'song' : 'songs'}
+            {totalSeconds > 0 ? ` • ${formatDuration(totalSeconds)}` : ''}
+          </span>
+
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={onShuffleOwnQueue}
+              disabled={items.length <= 1}
+              title="Shuffle ONLY your personal queue (no external tracks added)"
+              className="p-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.1] disabled:opacity-35 text-zinc-300 transition cursor-pointer"
+            >
+              <Shuffle className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={onCycleRepeat}
+              title={`Repeat: ${repeatMode}`}
+              className={`p-1.5 rounded-lg border transition cursor-pointer ${
+                repeatMode !== 'off'
+                  ? 'bg-rose-500/20 border-rose-400/40 text-rose-300'
+                  : 'bg-white/[0.04] hover:bg-white/[0.1] border-transparent text-zinc-300'
+              }`}
+            >
+              {repeatMode === 'one' ? (
+                <Repeat1 className="w-3.5 h-3.5" />
+              ) : (
+                <Repeat className="w-3.5 h-3.5" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={onClearQueue}
+              disabled={items.length === 0}
+              title="Clear personal queue"
+              className="p-1.5 rounded-lg bg-white/[0.04] hover:bg-rose-500/20 hover:text-rose-300 disabled:opacity-35 text-zinc-400 transition cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Queue List */}
+      <div className="flex-1 min-h-0 overflow-y-auto px-3 py-2.5">
+        {items.length === 0 ? (
+          <div className="h-full flex flex-col items-center justify-center text-center px-6 py-10">
+            <div className="w-12 h-12 rounded-2xl bg-white/[0.04] border border-white/10 flex items-center justify-center mb-3">
+              <ListMusic className="w-6 h-6 text-zinc-500" />
+            </div>
+            <p className="text-sm font-medium text-zinc-300">
+              Your queue is empty
+            </p>
+            <p className="text-xs text-zinc-500 mt-1 max-w-[230px]">
+              Add songs from Search or paste a link on the left. Only tracks you choose will ever play here.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-1">
+            {items.map((item, idx) => {
+              const isCurrent = idx === currentIndex;
+              const isDropTarget = dropIndex === idx && dragIndex !== null && dragIndex !== idx;
+
+              return (
+                <div
+                  key={item.queueItemId}
+                  draggable
+                  onDragStart={() => setDragIndex(idx)}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    if (dropIndex !== idx) setDropIndex(idx);
+                  }}
+                  onDragLeave={() => {
+                    if (dropIndex === idx) setDropIndex(null);
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    if (dragIndex !== null && dragIndex !== idx) {
+                      onReorderItem(dragIndex, idx);
+                    }
+                    setDragIndex(null);
+                    setDropIndex(null);
+                  }}
+                  onDragEnd={() => {
+                    setDragIndex(null);
+                    setDropIndex(null);
+                  }}
+                  className={`group flex items-center gap-2 rounded-xl p-2 border transition ${
+                    isCurrent
+                      ? 'bg-rose-500/15 border-rose-400/40 shadow-[0_0_24px_rgba(244,63,94,0.12)]'
+                      : 'bg-white/[0.02] hover:bg-white/[0.06] border-transparent'
+                  } ${isDropTarget ? 'ring-2 ring-rose-400/70' : ''}`}
+                >
+                  <span
+                    className="text-zinc-600 group-hover:text-zinc-400 cursor-grab active:cursor-grabbing shrink-0"
+                    title="Drag to reorder"
+                  >
+                    <GripVertical className="w-3.5 h-3.5" />
+                  </span>
+
+                  <button
+                    type="button"
+                    onClick={() => onSelectTrack(idx)}
+                    className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
+                  >
+                    <div className="relative w-10 h-10 rounded-lg overflow-hidden bg-zinc-900 shrink-0">
+                      <img
+                        src={item.thumbnailUrl}
+                        alt={item.title}
+                        className="w-full h-full object-cover"
+                      />
+                      {isCurrent && (
+                        <div className="absolute inset-0 bg-black/50 flex items-end justify-center gap-0.5 pb-1.5">
+                          <span className="w-0.5 h-2.5 bg-rose-400 rounded-full origin-bottom eq-bar-1" />
+                          <span className="w-0.5 h-2.5 bg-rose-400 rounded-full origin-bottom eq-bar-2" />
+                          <span className="w-0.5 h-2.5 bg-rose-400 rounded-full origin-bottom eq-bar-3" />
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="min-w-0 flex-1">
+                      <div
+                        className={`text-xs font-medium truncate ${
+                          isCurrent ? 'text-rose-200' : 'text-zinc-100'
+                        }`}
+                      >
+                        {item.title}
+                      </div>
+                      <div className="text-[11px] text-zinc-400 truncate">
+                        {item.artist}
+                        {item.durationText !== '0:00' ? ` • ${item.durationText}` : ''}
+                      </div>
+                    </div>
+                  </button>
+
+                  {/* Reorder / Remove controls */}
+                  <div className="flex items-center gap-0.5 opacity-60 group-hover:opacity-100 transition shrink-0">
+                    <button
+                      type="button"
+                      disabled={idx === 0}
+                      onClick={() => onReorderItem(idx, idx - 1)}
+                      aria-label="Move up"
+                      className="p-1 text-zinc-400 hover:text-white disabled:opacity-25 cursor-pointer"
+                    >
+                      <ArrowUp className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={idx === items.length - 1}
+                      onClick={() => onReorderItem(idx, idx + 1)}
+                      aria-label="Move down"
+                      className="p-1 text-zinc-400 hover:text-white disabled:opacity-25 cursor-pointer"
+                    >
+                      <ArrowDown className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onRemoveItem(item.queueItemId)}
+                      aria-label={`Remove ${item.title}`}
+                      className="p-1 text-zinc-400 hover:text-rose-400 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
