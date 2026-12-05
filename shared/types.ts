@@ -94,4 +94,5 @@ export type SyncMessage =
   | { type: 'CMD_SET_VOLUME'; senderId: string; volume: number }
   | { type: 'CMD_TOGGLE_MEDIA_VIEW'; senderId: string; mode?: MediaViewMode }
   | { type: 'CMD_SET_AUDIO_MODE'; senderId: string; mode: DedicatedAudioMode }
+  | { type: 'CMD_TOGGLE_FULLSCREEN'; senderId: string }
   | { type: 'CMD_TRACK_ENDED'; senderId: string };

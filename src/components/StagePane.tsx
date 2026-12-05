@@ -7,6 +7,8 @@ import {
   Image as ImageIcon,
   Layers,
   Lock,
+  Maximize2,
+  Minimize2,
   Monitor,
   Pause,
   PictureInPicture2,
@@ -48,6 +50,7 @@ interface StagePaneProps {
   crossfade: CrossfadeSettings;
   crossfadeSessionPaused: boolean;
   isCrossfading: boolean;
+  isExternalFullscreen?: boolean;
   stageSlotRef: RefObject<HTMLDivElement | null>;
   onTogglePlay: () => void;
   onPrev: () => void;
@@ -62,6 +65,7 @@ interface StagePaneProps {
   onReplayQueue: () => void;
   onReplayCurrent: () => void;
   onOpenCrossfade: () => void;
+  onToggleExternalFullscreen?: () => void;
 }
 
 export function StagePane({
@@ -83,6 +87,7 @@ export function StagePane({
   crossfade,
   crossfadeSessionPaused,
   isCrossfading,
+  isExternalFullscreen = false,
   stageSlotRef,
   onTogglePlay,
   onPrev,
@@ -97,6 +102,7 @@ export function StagePane({
   onReplayQueue,
   onReplayCurrent,
   onOpenCrossfade,
+  onToggleExternalFullscreen,
 }: StagePaneProps) {
   const effectiveDuration = duration || currentTrack?.durationSeconds || 0;
   const progressPct =
@@ -319,13 +325,36 @@ export function StagePane({
                 </div>
               )}
 
-              <button
-                type="button"
-                onClick={() => onDisplayTargetChange('stage')}
-                className="mt-4 rounded-xl bg-rose-500 hover:bg-rose-400 px-4 py-2 text-xs font-semibold text-white shadow-lg transition cursor-pointer"
-              >
-                Dock Back to Split Stage
-              </button>
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                {(displayTarget === 'popout' || displayTarget === 'dedicated') &&
+                  onToggleExternalFullscreen && (
+                    <button
+                      type="button"
+                      onClick={onToggleExternalFullscreen}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] border border-white/15 px-4 py-2 text-xs font-semibold text-white transition cursor-pointer"
+                    >
+                      {isExternalFullscreen ? (
+                        <>
+                          <Minimize2 className="w-3.5 h-3.5" />
+                          <span>Exit Fullscreen</span>
+                        </>
+                      ) : (
+                        <>
+                          <Maximize2 className="w-3.5 h-3.5" />
+                          <span>Fullscreen</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+
+                <button
+                  type="button"
+                  onClick={() => onDisplayTargetChange('stage')}
+                  className="rounded-xl bg-rose-500 hover:bg-rose-400 px-4 py-2 text-xs font-semibold text-white shadow-lg transition cursor-pointer"
+                >
+                  Dock Back to Split Stage
+                </button>
+              </div>
             </div>
           ) : null}
 

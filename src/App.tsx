@@ -3,6 +3,8 @@ import {
   Layers,
   ListMusic,
   Lock,
+  Maximize2,
+  Minimize2,
   Music,
   Search,
 } from 'lucide-react';
@@ -145,7 +147,9 @@ export function App() {
 
   // Stage DOM measurement for zero-reload stage <-> popout transition
   const stageSlotRef = useRef<HTMLDivElement | null>(null);
+  const playerHostRef = useRef<HTMLDivElement | null>(null);
   const [stageRect, setStageRect] = useState<BoxRect | null>(null);
+  const [isPopoutFullscreen, setIsPopoutFullscreen] = useState<boolean>(false);
 
   // Toast message
   const [toast, setToast] = useState<string | null>(null);
@@ -964,7 +968,8 @@ export function App() {
         handleSeek(Math.max(0, latestStateRef.current.currentTime - 5));
       } else if (
         e.code === 'Escape' &&
-        latestStateRef.current.displayTarget === 'popout'
+        latestStateRef.current.displayTarget === 'popout' &&
+        !document.fullscreenElement
       ) {
         setDisplayTarget('stage');
       }
@@ -1005,9 +1010,45 @@ export function App() {
     window.addEventListener('mouseup', onUp);
   };
 
+  useEffect(() => {
+    const onFsChange = () => {
+      setIsPopoutFullscreen(
+        Boolean(
+          document.fullscreenElement &&
+            document.fullscreenElement === playerHostRef.current
+        )
+      );
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  const toggleExternalFullscreen = useCallback(async () => {
+    if (latestStateRef.current.displayTarget === 'popout') {
+      const host = playerHostRef.current;
+      if (!host) return;
+      try {
+        if (!document.fullscreenElement) {
+          await host.requestFullscreen();
+        } else {
+          await document.exitFullscreen();
+        }
+      } catch {
+        showToast('Fullscreen permission was blocked by browser');
+      }
+      return;
+    }
+
+    if (latestStateRef.current.displayTarget === 'dedicated') {
+      dedicatedWinRef.current?.focus();
+      syncBusRef.current?.post({ type: 'CMD_TOGGLE_FULLSCREEN', senderId });
+      showToast('Focused Dedicated Display — press F or click top-right icon for fullscreen');
+    }
+  }, [senderId, showToast]);
+
   // Pop-out drag & resize handlers
   const startPopoutDrag = (e: React.MouseEvent) => {
-    if ((e.target as HTMLElement).closest('button')) return;
+    if (document.fullscreenElement || (e.target as HTMLElement).closest('button')) return;
     e.preventDefault();
     const startX = e.clientX;
     const startY = e.clientY;
@@ -1288,6 +1329,7 @@ export function App() {
                 crossfade={crossfade}
                 crossfadeSessionPaused={crossfadeSessionPaused}
                 isCrossfading={isCrossfading}
+                isExternalFullscreen={isPopoutFullscreen}
                 stageSlotRef={stageSlotRef}
                 onTogglePlay={() => {
                   setQueueEnded(false);
@@ -1306,6 +1348,7 @@ export function App() {
                 onDedicatedAudioModeChange={setDedicatedAudioMode}
                 onCycleRepeat={handleCycleRepeat}
                 onOpenCrossfade={() => setShowCrossfadeModal(true)}
+                onToggleExternalFullscreen={() => void toggleExternalFullscreen()}
                 onReplayCurrent={() => {
                   setQueueEnded(false);
                   handleSeek(0);
@@ -1395,6 +1438,7 @@ export function App() {
                 crossfade={crossfade}
                 crossfadeSessionPaused={crossfadeSessionPaused}
                 isCrossfading={isCrossfading}
+                isExternalFullscreen={isPopoutFullscreen}
                 stageSlotRef={stageSlotRef}
                 onTogglePlay={() => {
                   setQueueEnded(false);
@@ -1413,6 +1457,7 @@ export function App() {
                 onDedicatedAudioModeChange={setDedicatedAudioMode}
                 onCycleRepeat={handleCycleRepeat}
                 onOpenCrossfade={() => setShowCrossfadeModal(true)}
+                onToggleExternalFullscreen={() => void toggleExternalFullscreen()}
                 onReplayCurrent={() => {
                   setQueueEnded(false);
                   handleSeek(0);
@@ -1463,16 +1508,30 @@ export function App() {
       {/* Single Persistent Dual-Deck Player Host (Zero Reload across Stage <-> Pop-Out & Video <-> Picture) */}
       {dualDeckTarget && (
         <div
-          style={hostStyle}
-          onMouseDown={isPopoutVisible ? startPopoutDrag : undefined}
-          className={`flex flex-col overflow-hidden transition-[border-radius,box-shadow] duration-200 ${
-            isPopoutVisible
-              ? 'rounded-2xl p-[5px] bg-black/95 border border-white/15 shadow-[0_28px_80px_rgba(0,0,0,0.85)] cursor-move'
-              : 'rounded-2xl bg-black'
+          ref={playerHostRef}
+          style={
+            isPopoutFullscreen
+              ? { position: 'fixed', inset: 0, width: '100vw', height: '100vh', zIndex: 50 }
+              : hostStyle
+          }
+          onMouseDown={isPopoutVisible && !isPopoutFullscreen ? startPopoutDrag : undefined}
+          onDoubleClick={
+            isPopoutVisible ? () => void toggleExternalFullscreen() : undefined
+          }
+          className={`group flex flex-col overflow-hidden transition-[border-radius,box-shadow] duration-200 ${
+            isPopoutFullscreen
+              ? 'bg-black'
+              : isPopoutVisible
+                ? 'rounded-2xl p-[5px] bg-black/95 border border-white/15 shadow-[0_28px_80px_rgba(0,0,0,0.85)] cursor-move'
+                : 'rounded-2xl bg-black'
           }`}
         >
-          {/* Pure edge-to-edge Video + Picture Dual-Deck Area (Zero Pop-Out UI buttons/bars) */}
-          <div className="relative flex-1 min-h-0 w-full bg-black overflow-hidden rounded-xl">
+          {/* Pure edge-to-edge Video + Picture Dual-Deck Area (Zero Pop-Out UI bars) */}
+          <div
+            className={`relative flex-1 min-h-0 w-full bg-black overflow-hidden ${
+              isPopoutFullscreen ? '' : 'rounded-xl'
+            }`}
+          >
             <DualDeckPlayer
               target={dualDeckTarget}
               active={isLocalAudioActive}
@@ -1482,7 +1541,7 @@ export function App() {
               mediaView={mediaView}
               crossfade={crossfade}
               crossfadeSessionPaused={crossfadeSessionPaused}
-              compactArtwork={isPopoutVisible}
+              compactArtwork={isPopoutVisible && !isPopoutFullscreen}
               pureArtwork={isPopoutVisible}
               artworkVariant={artworkVariant}
               onToggleArtworkVariant={() =>
@@ -1516,10 +1575,30 @@ export function App() {
               onError={(msg) => setPlayerError(msg)}
               onCrossfadeStateChange={setIsCrossfading}
             />
+
+            {/* Hover-only Fullscreen toggle for Floating Pop-Out */}
+            {isPopoutVisible && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void toggleExternalFullscreen();
+                }}
+                title={isPopoutFullscreen ? 'Exit Fullscreen' : 'Fullscreen Pop-Out'}
+                aria-label={isPopoutFullscreen ? 'Exit Fullscreen' : 'Fullscreen Pop-Out'}
+                className="absolute top-2.5 right-2.5 z-40 rounded-lg bg-black/60 hover:bg-black/85 border border-white/15 p-1.5 text-zinc-200 backdrop-blur-md opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity duration-200 cursor-pointer"
+              >
+                {isPopoutFullscreen ? (
+                  <Minimize2 className="w-4 h-4" />
+                ) : (
+                  <Maximize2 className="w-4 h-4" />
+                )}
+              </button>
+            )}
           </div>
 
           {/* Invisible bottom-right resize corner for Floating Pop-Out */}
-          {isPopoutVisible && (
+          {isPopoutVisible && !isPopoutFullscreen && (
             <div
               onMouseDown={startPopoutResize}
               aria-label="Resize pop-out"

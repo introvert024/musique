@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Monitor } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Maximize2, Minimize2, Monitor } from 'lucide-react';
 import { DEFAULT_CROSSFADE_SETTINGS } from '../../shared/crossfade.js';
 import type {
   DedicatedAudioMode,
@@ -26,6 +26,8 @@ export function DedicatedDisplayView() {
     null
   );
   const [trackNonce, setTrackNonce] = useState(0);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [nudgeFullscreenBtn, setNudgeFullscreenBtn] = useState(false);
   const resumeTimeRef = useRef<number>(snapshot?.currentTime ?? 0);
 
   const latestRef = useRef({
@@ -44,6 +46,36 @@ export function DedicatedDisplayView() {
       ? `${snapshot.currentTrack.title} — Musique Dedicated Display`
       : 'Musique Dedicated Display';
   }, [snapshot?.currentTrack]);
+
+  useEffect(() => {
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  const toggleFullscreen = useCallback(async () => {
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch {
+      // Browser requires direct click inside this window; briefly reveal the corner fullscreen button
+      setNudgeFullscreenBtn(true);
+      window.setTimeout(() => setNudgeFullscreenBtn(false), 2500);
+    }
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() === 'f') {
+        void toggleFullscreen();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [toggleFullscreen]);
 
   useEffect(() => {
     const bus = new MusiqueSyncBus();
@@ -88,6 +120,8 @@ export function DedicatedDisplayView() {
       } else if (msg.type === 'CMD_SEEK') {
         setSeekRequest({ seconds: msg.seconds, nonce: Date.now() });
         setLocalTime(msg.seconds);
+      } else if (msg.type === 'CMD_TOGGLE_FULLSCREEN') {
+        void toggleFullscreen();
       }
     });
 
@@ -110,19 +144,7 @@ export function DedicatedDisplayView() {
       unsub();
       bus.close();
     };
-  }, [senderId]);
-
-  const toggleFullscreen = async () => {
-    try {
-      if (!document.fullscreenElement) {
-        await document.documentElement.requestFullscreen();
-      } else {
-        await document.exitFullscreen();
-      }
-    } catch {
-      // Ignore fullscreen denial
-    }
-  };
+  }, [senderId, toggleFullscreen]);
 
   const track = snapshot?.currentTrack ?? null;
   const mediaView: MediaViewMode = snapshot?.mediaView ?? 'video';
@@ -142,7 +164,7 @@ export function DedicatedDisplayView() {
   return (
     <div
       onDoubleClick={() => void toggleFullscreen()}
-      className="relative w-screen h-screen bg-[#050508] text-zinc-100 overflow-hidden select-none"
+      className="group relative w-screen h-screen bg-[#050508] text-zinc-100 overflow-hidden select-none"
     >
       {deckTarget ? (
         <DualDeckPlayer
@@ -193,6 +215,25 @@ export function DedicatedDisplayView() {
           </p>
         </div>
       )}
+
+      {/* Subtle hover-only Fullscreen toggle */}
+      <button
+        type="button"
+        onClick={() => void toggleFullscreen()}
+        title={isFullscreen ? 'Exit Fullscreen (F)' : 'Enter Fullscreen (F)'}
+        aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+        className={`absolute top-3 right-3 z-40 rounded-lg bg-black/55 hover:bg-black/80 border border-white/15 p-2 text-zinc-200 backdrop-blur-md transition-opacity duration-200 cursor-pointer ${
+          nudgeFullscreenBtn
+            ? 'opacity-100 ring-2 ring-rose-400'
+            : 'opacity-0 group-hover:opacity-100 focus:opacity-100'
+        }`}
+      >
+        {isFullscreen ? (
+          <Minimize2 className="w-4 h-4" />
+        ) : (
+          <Maximize2 className="w-4 h-4" />
+        )}
+      </button>
     </div>
   );
 }
