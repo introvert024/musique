@@ -53,6 +53,7 @@ export function GoogleAuthModal({
   const [playlists, setPlaylists] = useState<YouTubePlaylistSummary[]>([]);
   const [playlistsLoading, setPlaylistsLoading] = useState(false);
   const [copiedOrigin, setCopiedOrigin] = useState(false);
+  const [showClientOverride, setShowClientOverride] = useState(false);
 
   if (!open) return null;
 
@@ -292,11 +293,13 @@ export function GoogleAuthModal({
                 </p>
               </div>
 
-              {!clientId && (
+              {(!clientId || showClientOverride) && (
                 <div className="rounded-xl border border-amber-400/30 bg-amber-500/10 p-3.5 space-y-2.5">
                   <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-200">
                     <KeyRound className="w-3.5 h-3.5" />
-                    <span>Google OAuth Client ID Required</span>
+                    <span>
+                      {clientId ? 'Switch Google OAuth Client ID' : 'Google OAuth Client ID Required'}
+                    </span>
                   </div>
                   <p className="text-[11px] text-amber-100/80 leading-relaxed">
                     Set <code className="text-white">GOOGLE_CLIENT_ID</code> (or{' '}
@@ -327,6 +330,18 @@ export function GoogleAuthModal({
                     className="w-full rounded-lg bg-black/60 border border-white/15 px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-rose-400/60"
                   />
                 </div>
+              )}
+
+              {clientId && (
+                <button
+                  type="button"
+                  onClick={() => setShowClientOverride((v) => !v)}
+                  className="text-[11px] text-zinc-400 hover:text-zinc-200 underline underline-offset-2 cursor-pointer"
+                >
+                  {showClientOverride
+                    ? 'Hide OAuth Client ID override'
+                    : 'Use a different Google Cloud OAuth Client ID'}
+                </button>
               )}
 
               <button

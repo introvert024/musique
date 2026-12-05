@@ -12,6 +12,7 @@ export function GoogleApiErrorAlert({ error }: GoogleApiErrorAlertProps) {
   const consoleEnableUrl = error.match(
     /https:\/\/console(?:\.developers|\.cloud)?\.google\.com\/[^\s]+/i
   )?.[0];
+  const projectNumber = error.match(/project\s+(\d+)/i)?.[1];
 
   return (
     <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 p-3 text-xs text-rose-200 space-y-2.5 [overflow-wrap:anywhere]">
@@ -28,8 +29,10 @@ export function GoogleApiErrorAlert({ error }: GoogleApiErrorAlertProps) {
             <span>Enable YouTube Data API v3 in Google Cloud</span>
           </a>
           <p className="text-[11px] text-rose-100/80 leading-relaxed">
-            After clicking Enable in Google Cloud Console, wait ~1 minute and retry. Public/unlisted YT &amp; YT Music playlists also work without enabling this API via playlist search or{' '}
-            <strong className="text-white">Link / Batch</strong>.
+            {projectNumber
+              ? `Enable it specifically in project ${projectNumber} (the project owning your OAuth Client ID), wait ~1 minute, and retry. `
+              : 'After clicking Enable in Google Cloud Console, wait ~1 minute and retry. '}
+            Or search public YT / YT Music playlists and URLs anytime without enabling this API.
           </p>
         </div>
       )}

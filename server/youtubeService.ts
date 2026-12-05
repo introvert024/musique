@@ -234,17 +234,17 @@ export class YouTubeService {
 
     if (mode === 'youtube' || playlists.length === 0) {
       try {
-        let res = await yts(cleanQuery);
-        let items = res.playlists || [];
-        if (items.length === 0 && !/\bplaylist\b/i.test(cleanQuery)) {
-          res = await yts(`${cleanQuery} playlist`);
-          items = res.playlists || [];
-        }
-        for (const p of items) {
+        const ytQuery = /\bplaylist\b/i.test(cleanQuery)
+          ? cleanQuery
+          : `${cleanQuery} playlist`;
+        const res = await yts(ytQuery);
+        for (const p of res.playlists || []) {
           if (!p.listId) continue;
+          const id = p.listId.replace(/^VL/, '');
+          if (id.startsWith('RD')) continue; // Auto mixes cannot be enumerated cleanly
           pushPlaylist({
-            id: p.listId.replace(/^VL/, ''),
-            title: p.title || 'YouTube Playlist',
+            id,
+            title: typeof p.title === 'string' && p.title ? p.title : 'YouTube Playlist',
             itemCount: p.videoCount ?? 0,
             thumbnailUrl: p.thumbnail || p.image,
             author: p.author?.name || 'YouTube',
@@ -252,14 +252,18 @@ export class YouTubeService {
           });
         }
       } catch (err) {
-        warnings.push(
-          err instanceof Error ? `YouTube playlist search error: ${err.message}` : 'YouTube playlist search failed'
-        );
+        if (playlists.length === 0) {
+          warnings.push(
+            err instanceof Error
+              ? `YouTube playlist fallback triggered: ${err.message}`
+              : 'YouTube playlist fallback triggered'
+          );
+        }
       }
     }
 
-    // Fallback to YTMusic playlists if YouTube mode returned nothing
-    if (mode === 'youtube' && playlists.length === 0) {
+    // Top up with curated public playlists from YTMusic when YouTube mode has few results
+    if (mode === 'youtube' && playlists.length < 6) {
       try {
         const client = await this.getClient();
         const found = await client.searchPlaylists(cleanQuery, { limit: 20 });
@@ -267,7 +271,7 @@ export class YouTubeService {
           if (p.playlistId) pushPlaylist(mapYtmPlaylist(p));
         }
       } catch {
-        // Already collected warnings above
+        // Keep whatever YouTube playlists we already found
       }
     }
 
