@@ -2,11 +2,12 @@ import { useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  ChevronDown,
+  ChevronRight,
   Download,
   FolderPlus,
   GripVertical,
   ListMusic,
-  Lock,
   Plus,
   Repeat,
   Repeat1,
@@ -72,6 +73,7 @@ export function QueuePane({
   const [showImportModal, setShowImportModal] = useState(false);
   const [importText, setImportText] = useState('');
   const [importError, setImportError] = useState<string | null>(null);
+  const [showPlayed, setShowPlayed] = useState(false);
   const longPressTimerRef = useRef<number | null>(null);
   const longPressTriggeredRef = useRef(false);
 
@@ -112,16 +114,10 @@ export function QueuePane({
       {/* Header */}
       <div className="px-4 pt-3.5 pb-3 border-b border-white/[0.07] space-y-2.5 shrink-0">
         <div className="flex items-center justify-between gap-2">
-          <div>
-            <h2 className="font-display text-sm font-bold tracking-wide uppercase text-zinc-200 flex items-center gap-2">
-              <ListMusic className="w-4 h-4 text-rose-400" />
-              Music Queue
-            </h2>
-            <p className="text-[11px] text-emerald-300/90 mt-0.5 flex items-center gap-1">
-              <Lock className="w-3 h-3 shrink-0" />
-              <span>Personal only — zero random autoplay</span>
-            </p>
-          </div>
+          <h2 className="font-display text-sm font-bold tracking-wide uppercase text-zinc-200 flex items-center gap-2">
+            <ListMusic className="w-4 h-4 text-rose-400" />
+            Music Queue
+          </h2>
 
           <button
             type="button"
@@ -370,114 +366,167 @@ export function QueuePane({
           </div>
         ) : (
           <div className="space-y-1">
-            {items.map((item, idx) => {
-              const isCurrent = idx === currentIndex;
-              const isDropTarget = dropIndex === idx && dragIndex !== null && dragIndex !== idx;
+            {(() => {
+              const splitIdx = currentIndex > 0 ? Math.min(currentIndex, items.length) : 0;
+              const playedEntries = items.slice(0, splitIdx);
+              const activeAndUpNext = items.slice(splitIdx);
+
+              const renderQueueRow = (
+                item: QueueItem,
+                idx: number,
+                isPlayed: boolean
+              ) => {
+                const isCurrent = idx === currentIndex;
+                const isDropTarget =
+                  dropIndex === idx && dragIndex !== null && dragIndex !== idx;
+
+                return (
+                  <div
+                    key={item.queueItemId}
+                    draggable
+                    onDragStart={() => setDragIndex(idx)}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      if (dropIndex !== idx) setDropIndex(idx);
+                    }}
+                    onDragLeave={() => {
+                      if (dropIndex === idx) setDropIndex(null);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      if (dragIndex !== null && dragIndex !== idx) {
+                        onReorderItem(dragIndex, idx);
+                      }
+                      setDragIndex(null);
+                      setDropIndex(null);
+                    }}
+                    onDragEnd={() => {
+                      setDragIndex(null);
+                      setDropIndex(null);
+                    }}
+                    className={`group flex items-center gap-2 rounded-xl p-2 border transition ${
+                      isCurrent
+                        ? 'bg-rose-500/15 border-rose-400/40 shadow-[0_0_24px_rgba(244,63,94,0.12)]'
+                        : isPlayed
+                          ? 'bg-white/[0.015] hover:bg-white/[0.05] border-transparent opacity-70 hover:opacity-100'
+                          : 'bg-white/[0.02] hover:bg-white/[0.06] border-transparent'
+                    } ${isDropTarget ? 'ring-2 ring-rose-400/70' : ''}`}
+                  >
+                    <span
+                      className="text-zinc-600 group-hover:text-zinc-400 cursor-grab active:cursor-grabbing shrink-0"
+                      title="Drag to reorder"
+                    >
+                      <GripVertical className="w-3.5 h-3.5" />
+                    </span>
+
+                    <button
+                      type="button"
+                      onClick={() => onSelectTrack(idx)}
+                      className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
+                    >
+                      <div className="relative w-10 h-10 rounded-lg overflow-hidden bg-zinc-900 shrink-0">
+                        <img
+                          src={item.thumbnailUrl}
+                          alt={item.title}
+                          className="w-full h-full object-cover"
+                        />
+                        {isCurrent && (
+                          <div className="absolute inset-0 bg-black/50 flex items-end justify-center gap-0.5 pb-1.5">
+                            <span className="w-0.5 h-2.5 bg-rose-400 rounded-full origin-bottom eq-bar-1" />
+                            <span className="w-0.5 h-2.5 bg-rose-400 rounded-full origin-bottom eq-bar-2" />
+                            <span className="w-0.5 h-2.5 bg-rose-400 rounded-full origin-bottom eq-bar-3" />
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="min-w-0 flex-1">
+                        <div
+                          className={`text-xs font-medium truncate ${
+                            isCurrent ? 'text-rose-200' : 'text-zinc-100'
+                          }`}
+                        >
+                          {item.title}
+                        </div>
+                        <div className="text-[11px] text-zinc-400 truncate">
+                          {item.artist}
+                          {item.durationText !== '0:00'
+                            ? ` • ${item.durationText}`
+                            : ''}
+                        </div>
+                      </div>
+                    </button>
+
+                    {/* Reorder / Remove controls */}
+                    <div className="flex items-center gap-0.5 opacity-60 group-hover:opacity-100 transition shrink-0">
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={() => onReorderItem(idx, idx - 1)}
+                        aria-label="Move up"
+                        className="p-1 text-zinc-400 hover:text-white disabled:opacity-25 cursor-pointer"
+                      >
+                        <ArrowUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === items.length - 1}
+                        onClick={() => onReorderItem(idx, idx + 1)}
+                        aria-label="Move down"
+                        className="p-1 text-zinc-400 hover:text-white disabled:opacity-25 cursor-pointer"
+                      >
+                        <ArrowDown className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onRemoveItem(item.queueItemId)}
+                        aria-label={`Remove ${item.title}`}
+                        className="p-1 text-zinc-400 hover:text-rose-400 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              };
 
               return (
-                <div
-                  key={item.queueItemId}
-                  draggable
-                  onDragStart={() => setDragIndex(idx)}
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    if (dropIndex !== idx) setDropIndex(idx);
-                  }}
-                  onDragLeave={() => {
-                    if (dropIndex === idx) setDropIndex(null);
-                  }}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    if (dragIndex !== null && dragIndex !== idx) {
-                      onReorderItem(dragIndex, idx);
-                    }
-                    setDragIndex(null);
-                    setDropIndex(null);
-                  }}
-                  onDragEnd={() => {
-                    setDragIndex(null);
-                    setDropIndex(null);
-                  }}
-                  className={`group flex items-center gap-2 rounded-xl p-2 border transition ${
-                    isCurrent
-                      ? 'bg-rose-500/15 border-rose-400/40 shadow-[0_0_24px_rgba(244,63,94,0.12)]'
-                      : 'bg-white/[0.02] hover:bg-white/[0.06] border-transparent'
-                  } ${isDropTarget ? 'ring-2 ring-rose-400/70' : ''}`}
-                >
-                  <span
-                    className="text-zinc-600 group-hover:text-zinc-400 cursor-grab active:cursor-grabbing shrink-0"
-                    title="Drag to reorder"
-                  >
-                    <GripVertical className="w-3.5 h-3.5" />
-                  </span>
-
-                  <button
-                    type="button"
-                    onClick={() => onSelectTrack(idx)}
-                    className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
-                  >
-                    <div className="relative w-10 h-10 rounded-lg overflow-hidden bg-zinc-900 shrink-0">
-                      <img
-                        src={item.thumbnailUrl}
-                        alt={item.title}
-                        className="w-full h-full object-cover"
-                      />
-                      {isCurrent && (
-                        <div className="absolute inset-0 bg-black/50 flex items-end justify-center gap-0.5 pb-1.5">
-                          <span className="w-0.5 h-2.5 bg-rose-400 rounded-full origin-bottom eq-bar-1" />
-                          <span className="w-0.5 h-2.5 bg-rose-400 rounded-full origin-bottom eq-bar-2" />
-                          <span className="w-0.5 h-2.5 bg-rose-400 rounded-full origin-bottom eq-bar-3" />
+                <>
+                  {playedEntries.length > 0 && (
+                    <div className="mb-2 rounded-xl border border-white/[0.06] bg-black/25 overflow-hidden">
+                      <button
+                        type="button"
+                        onClick={() => setShowPlayed((v) => !v)}
+                        aria-expanded={showPlayed}
+                        className="w-full flex items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-zinc-300 hover:text-white hover:bg-white/[0.04] transition cursor-pointer"
+                      >
+                        <span className="flex items-center gap-1.5">
+                          {showPlayed ? (
+                            <ChevronDown className="w-3.5 h-3.5 text-zinc-400" />
+                          ) : (
+                            <ChevronRight className="w-3.5 h-3.5 text-zinc-400" />
+                          )}
+                          <span>Played ({playedEntries.length})</span>
+                        </span>
+                        <span className="text-[11px] text-zinc-500">
+                          {showPlayed ? 'Hide' : 'Show'}
+                        </span>
+                      </button>
+                      {showPlayed && (
+                        <div className="px-1.5 pb-1.5 space-y-1 border-t border-white/[0.05] pt-1.5">
+                          {playedEntries.map((item, idx) =>
+                            renderQueueRow(item, idx, true)
+                          )}
                         </div>
                       )}
                     </div>
+                  )}
 
-                    <div className="min-w-0 flex-1">
-                      <div
-                        className={`text-xs font-medium truncate ${
-                          isCurrent ? 'text-rose-200' : 'text-zinc-100'
-                        }`}
-                      >
-                        {item.title}
-                      </div>
-                      <div className="text-[11px] text-zinc-400 truncate">
-                        {item.artist}
-                        {item.durationText !== '0:00' ? ` • ${item.durationText}` : ''}
-                      </div>
-                    </div>
-                  </button>
-
-                  {/* Reorder / Remove controls */}
-                  <div className="flex items-center gap-0.5 opacity-60 group-hover:opacity-100 transition shrink-0">
-                    <button
-                      type="button"
-                      disabled={idx === 0}
-                      onClick={() => onReorderItem(idx, idx - 1)}
-                      aria-label="Move up"
-                      className="p-1 text-zinc-400 hover:text-white disabled:opacity-25 cursor-pointer"
-                    >
-                      <ArrowUp className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={idx === items.length - 1}
-                      onClick={() => onReorderItem(idx, idx + 1)}
-                      aria-label="Move down"
-                      className="p-1 text-zinc-400 hover:text-white disabled:opacity-25 cursor-pointer"
-                    >
-                      <ArrowDown className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onRemoveItem(item.queueItemId)}
-                      aria-label={`Remove ${item.title}`}
-                      className="p-1 text-zinc-400 hover:text-rose-400 cursor-pointer"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
+                  {activeAndUpNext.map((item, offset) =>
+                    renderQueueRow(item, splitIdx + offset, false)
+                  )}
+                </>
               );
-            })}
+            })()}
           </div>
         )}
       </div>
