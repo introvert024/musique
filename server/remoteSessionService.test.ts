@@ -99,4 +99,34 @@ describe('RemoteSessionService capability-scoped phone link', () => {
     expect(cleaned?.thumbnailUrl).toBe('https://i.ytimg.com/vi/MfO6EYbVBFw/hqdefault.jpg');
     expect(cleaned?.source).toBe('youtube');
   });
+
+  it('restores fixed per-account QR credentials via ensureSession while rejecting wrong hosts', async () => {
+    const store = createMemoryStore();
+    const svc = new RemoteSessionService(store);
+    const fixed = await svc.createSession();
+
+    // Simulate cache eviction/restart by using a fresh store with fixed credentials
+    const svcAfterRestart = new RemoteSessionService(createMemoryStore());
+    const restored = await svcAfterRestart.ensureSession({
+      sessionId: fixed.sessionId,
+      hostToken: fixed.hostToken,
+      guestToken: fixed.guestToken,
+      nowPlayingTitle: 'Digital Love',
+    });
+    expect(restored.sessionId).toBe(fixed.sessionId);
+    expect(restored.guestToken).toBe(fixed.guestToken);
+
+    const status = await svcAfterRestart.getGuestStatus(fixed.sessionId, fixed.guestToken);
+    expect(status.active).toBe(true);
+    expect(status.nowPlayingTitle).toBe('Digital Love');
+
+    // Wrong hostToken cannot hijack an existing active session ID
+    await expect(
+      svcAfterRestart.ensureSession({
+        sessionId: fixed.sessionId,
+        hostToken: 'attacker_host_token_123456',
+        guestToken: 'attacker_guest_1234',
+      })
+    ).rejects.toMatchObject({ statusCode: 403 });
+  });
 });

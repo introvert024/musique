@@ -30,6 +30,7 @@ import type {
   GoogleUserProfile,
   MediaViewMode,
   QueueItem,
+  RemoteQrMode,
   RemoteQueueRequestItem,
   RemoteSessionCredentials,
   RepeatMode,
@@ -51,6 +52,7 @@ import { StagePane } from './components/StagePane.js';
 import {
   ApiRequestError,
   createRemoteSession,
+  ensureRemoteSession,
   fetchRemoteInbox,
   fetchRuntimeConfig,
   revokeRemoteSession,
@@ -63,13 +65,15 @@ import {
 } from './utils/googleAuth.js';
 import {
   loadActiveQueue,
+  loadFixedRemoteSession,
   loadRecentSearches,
-  loadRemoteSession,
+  loadRemoteQrMode,
   loadSavedQueues,
   loadSettings,
   saveActiveQueue,
+  saveFixedRemoteSession,
   saveRecentSearches,
-  saveRemoteSession,
+  saveRemoteQrMode,
   saveSavedQueues,
   saveSettings,
 } from './utils/storage.js';
@@ -100,19 +104,36 @@ export function App() {
   const [lanHost, setLanHost] = useState<string | undefined>(undefined);
   const [showAuthModal, setShowAuthModal] = useState<boolean>(false);
 
-  // Append-only phone guest linking session
-  const initialRemote = useMemo(() => loadRemoteSession(), []);
+  const accountScope = googleUser ? `user:${googleUser.sub}` : 'guest';
+  const remoteAccountLabel = googleUser ? googleUser.name : 'Guest Profile';
+
+  // Append-only phone guest linking session (Fixed per account by default, or Variable every time)
+  const initialRemoteQrMode = useMemo(
+    () => loadRemoteQrMode(googleUser ? `user:${googleUser.sub}` : 'guest'),
+    []
+  );
+  const initialFixedRemote = useMemo(
+    () =>
+      initialRemoteQrMode === 'fixed'
+        ? loadFixedRemoteSession(googleUser ? `user:${googleUser.sub}` : 'guest')
+        : null,
+    []
+  );
+  const [remoteQrMode, setRemoteQrMode] = useState<RemoteQrMode>(initialRemoteQrMode);
   const [remoteSession, setRemoteSession] = useState<RemoteSessionCredentials | null>(
-    initialRemote?.credentials ?? null
+    initialFixedRemote && !initialFixedRemote.paused
+      ? initialFixedRemote.credentials
+      : null
   );
   const [showLinkPhoneModal, setShowLinkPhoneModal] = useState<boolean>(false);
   const [remoteLoading, setRemoteLoading] = useState<boolean>(false);
   const [remoteError, setRemoteError] = useState<string | null>(null);
   const [remoteAddedHistory, setRemoteAddedHistory] = useState<RemoteQueueRequestItem[]>([]);
-  const remoteLastSeqRef = useRef<number>(initialRemote?.lastSeq ?? 0);
+  const remoteLastSeqRef = useRef<number>(
+    initialFixedRemote && !initialFixedRemote.paused ? initialFixedRemote.lastSeq : 0
+  );
   const seenRemoteRequestIdsRef = useRef<Set<string>>(new Set());
-
-  const accountScope = googleUser ? `user:${googleUser.sub}` : 'guest';
+  const prevAccountScopeRef = useRef<string>(accountScope);
   const [queueState, setQueueState] = useState<QueueState>(() =>
     loadActiveQueue(googleUser ? `user:${googleUser.sub}` : 'guest')
   );
@@ -1100,67 +1121,266 @@ export function App() {
     });
   }, [showToast]);
 
-  // --- Link Phone (Append-Only QR Guest Queue) ---
+  // --- Link Phone (Append-Only QR Guest Queue: Fixed per Account default or Variable) ---
 
-  const handleCreateRemoteSession = useCallback(async () => {
-    setRemoteLoading(true);
-    setRemoteError(null);
-    try {
-      if (remoteSession) {
-        await revokeRemoteSession(
-          remoteSession.sessionId,
-          remoteSession.hostToken
-        ).catch(() => {});
-      }
-      const next = await createRemoteSession();
-      remoteLastSeqRef.current = 0;
-      seenRemoteRequestIdsRef.current.clear();
-      setRemoteAddedHistory([]);
-      setRemoteSession(next);
-      saveRemoteSession({ credentials: next, lastSeq: 0 });
-      void sendRemoteHeartbeat(next.sessionId, next.hostToken, {
+  const ensureAndActivateFixed = useCallback(
+    async (
+      creds: RemoteSessionCredentials,
+      targetScope: string,
+      lastSeq: number
+    ) => {
+      const ensured = await ensureRemoteSession({
+        sessionId: creds.sessionId,
+        hostToken: creds.hostToken,
+        guestToken: creds.guestToken,
         nowPlayingTitle: latestStateRef.current.currentTrack?.title,
         nowPlayingArtist: latestStateRef.current.currentTrack?.artist,
         queueLength: latestStateRef.current.queueState.items.length,
-      }).catch(() => {});
-    } catch (err) {
-      setRemoteError(
-        err instanceof Error ? err.message : 'Could not create QR phone session'
+      });
+      remoteLastSeqRef.current = lastSeq;
+      setRemoteSession(ensured);
+      saveFixedRemoteSession(
+        { credentials: ensured, lastSeq, paused: false },
+        targetScope
       );
-    } finally {
-      setRemoteLoading(false);
-    }
-  }, [remoteSession]);
+      return ensured;
+    },
+    []
+  );
+
+  const handleCreateRemoteSession = useCallback(
+    async (modeOverride?: RemoteQrMode, scopeOverride?: string) => {
+      const activeMode = modeOverride ?? remoteQrMode;
+      const targetScope = scopeOverride ?? accountScope;
+      setRemoteLoading(true);
+      setRemoteError(null);
+      try {
+        if (remoteSession) {
+          await revokeRemoteSession(
+            remoteSession.sessionId,
+            remoteSession.hostToken
+          ).catch(() => {});
+        }
+        const next = await createRemoteSession();
+        remoteLastSeqRef.current = 0;
+        seenRemoteRequestIdsRef.current.clear();
+        setRemoteAddedHistory([]);
+        setRemoteSession(next);
+        if (activeMode === 'fixed') {
+          saveFixedRemoteSession(
+            { credentials: next, lastSeq: 0, paused: false },
+            targetScope
+          );
+        }
+        void sendRemoteHeartbeat(next.sessionId, next.hostToken, {
+          nowPlayingTitle: latestStateRef.current.currentTrack?.title,
+          nowPlayingArtist: latestStateRef.current.currentTrack?.artist,
+          queueLength: latestStateRef.current.queueState.items.length,
+        }).catch(() => {});
+      } catch (err) {
+        setRemoteError(
+          err instanceof Error ? err.message : 'Could not create QR phone session'
+        );
+      } finally {
+        setRemoteLoading(false);
+      }
+    },
+    [remoteQrMode, accountScope, remoteSession]
+  );
+
+  const handleChangeRemoteQrMode = useCallback(
+    async (nextMode: RemoteQrMode) => {
+      if (nextMode === remoteQrMode) return;
+      saveRemoteQrMode(nextMode, accountScope);
+      setRemoteQrMode(nextMode);
+      setRemoteError(null);
+
+      if (nextMode === 'fixed') {
+        const existingFixed = loadFixedRemoteSession(accountScope);
+        if (existingFixed) {
+          setRemoteLoading(true);
+          try {
+            if (
+              remoteSession &&
+              remoteSession.sessionId !== existingFixed.credentials.sessionId
+            ) {
+              await revokeRemoteSession(
+                remoteSession.sessionId,
+                remoteSession.hostToken
+              ).catch(() => {});
+            }
+            seenRemoteRequestIdsRef.current.clear();
+            setRemoteAddedHistory([]);
+            await ensureAndActivateFixed(
+              existingFixed.credentials,
+              accountScope,
+              existingFixed.lastSeq
+            );
+            showToast(`Restored fixed QR for ${remoteAccountLabel}`);
+          } catch {
+            await handleCreateRemoteSession('fixed', accountScope);
+          } finally {
+            setRemoteLoading(false);
+          }
+          return;
+        }
+
+        if (remoteSession) {
+          // Promote current live session as the permanent fixed QR for this account
+          saveFixedRemoteSession(
+            {
+              credentials: remoteSession,
+              lastSeq: remoteLastSeqRef.current,
+              paused: false,
+            },
+            accountScope
+          );
+          showToast(`Fixed current QR code to ${remoteAccountLabel}`);
+          return;
+        }
+
+        await handleCreateRemoteSession('fixed', accountScope);
+        return;
+      }
+
+      // Variable mode: rotate immediately into a fresh one-time session
+      await handleCreateRemoteSession('variable', accountScope);
+      showToast('Switched to variable QR (new code every session)');
+    },
+    [
+      remoteQrMode,
+      accountScope,
+      remoteSession,
+      remoteAccountLabel,
+      ensureAndActivateFixed,
+      handleCreateRemoteSession,
+      showToast,
+    ]
+  );
 
   const handleStopRemoteSession = useCallback(async () => {
     const active = remoteSession;
     setRemoteSession(null);
-    saveRemoteSession(null);
+    if (remoteQrMode === 'fixed') {
+      const existing = loadFixedRemoteSession(accountScope);
+      if (existing) {
+        saveFixedRemoteSession({ ...existing, paused: true }, accountScope);
+      }
+    }
     setShowLinkPhoneModal(false);
     if (active) {
       await revokeRemoteSession(active.sessionId, active.hostToken).catch(() => {});
     }
     showToast('Disconnected linked phones');
-  }, [remoteSession, showToast]);
+  }, [remoteSession, remoteQrMode, accountScope, showToast]);
 
   const handleOpenLinkPhoneModal = useCallback(() => {
     setShowLinkPhoneModal(true);
     setRemoteError(null);
-    if (!remoteSession) {
-      void handleCreateRemoteSession();
+
+    if (remoteSession) {
+      if (remoteQrMode === 'fixed') {
+        void ensureAndActivateFixed(
+          remoteSession,
+          accountScope,
+          remoteLastSeqRef.current
+        ).catch(() => {
+          void handleCreateRemoteSession('fixed', accountScope);
+        });
+      } else {
+        void sendRemoteHeartbeat(remoteSession.sessionId, remoteSession.hostToken, {
+          nowPlayingTitle: latestStateRef.current.currentTrack?.title,
+          nowPlayingArtist: latestStateRef.current.currentTrack?.artist,
+          queueLength: latestStateRef.current.queueState.items.length,
+        }).catch((err) => {
+          if (err instanceof ApiRequestError && (err.status === 404 || err.status === 410)) {
+            void handleCreateRemoteSession('variable', accountScope);
+          }
+        });
+      }
       return;
     }
-    // Verify existing session is still active on server; rotate transparently if expired
-    void sendRemoteHeartbeat(remoteSession.sessionId, remoteSession.hostToken, {
-      nowPlayingTitle: latestStateRef.current.currentTrack?.title,
-      nowPlayingArtist: latestStateRef.current.currentTrack?.artist,
-      queueLength: latestStateRef.current.queueState.items.length,
-    }).catch((err) => {
-      if (err instanceof ApiRequestError && (err.status === 404 || err.status === 410)) {
-        void handleCreateRemoteSession();
+
+    if (remoteQrMode === 'fixed') {
+      const existingFixed = loadFixedRemoteSession(accountScope);
+      if (existingFixed) {
+        setRemoteLoading(true);
+        void ensureAndActivateFixed(
+          existingFixed.credentials,
+          accountScope,
+          existingFixed.lastSeq
+        )
+          .catch(() => handleCreateRemoteSession('fixed', accountScope))
+          .finally(() => setRemoteLoading(false));
+        return;
       }
-    });
-  }, [remoteSession, handleCreateRemoteSession]);
+    }
+
+    void handleCreateRemoteSession(remoteQrMode, accountScope);
+  }, [
+    remoteSession,
+    remoteQrMode,
+    accountScope,
+    ensureAndActivateFixed,
+    handleCreateRemoteSession,
+  ]);
+
+  // Sync account-scoped Fixed vs Variable QR on initial mount & when switching accounts
+  useEffect(() => {
+    let cancelled = false;
+    const scopeChanged = prevAccountScopeRef.current !== accountScope;
+    prevAccountScopeRef.current = accountScope;
+
+    const mode = loadRemoteQrMode(accountScope);
+    setRemoteQrMode(mode);
+    setRemoteError(null);
+
+    if (scopeChanged) {
+      setRemoteAddedHistory([]);
+      seenRemoteRequestIdsRef.current.clear();
+    }
+
+    if (mode === 'fixed') {
+      const savedFixed = loadFixedRemoteSession(accountScope);
+      if (savedFixed && !savedFixed.paused) {
+        remoteLastSeqRef.current = savedFixed.lastSeq;
+        setRemoteSession(savedFixed.credentials);
+        void ensureRemoteSession({
+          sessionId: savedFixed.credentials.sessionId,
+          hostToken: savedFixed.credentials.hostToken,
+          guestToken: savedFixed.credentials.guestToken,
+          nowPlayingTitle: latestStateRef.current.currentTrack?.title,
+          nowPlayingArtist: latestStateRef.current.currentTrack?.artist,
+          queueLength: latestStateRef.current.queueState.items.length,
+        })
+          .then((ensured) => {
+            if (cancelled) return;
+            setRemoteSession(ensured);
+            saveFixedRemoteSession(
+              { credentials: ensured, lastSeq: remoteLastSeqRef.current, paused: false },
+              accountScope
+            );
+          })
+          .catch(() => {});
+      } else if (scopeChanged) {
+        remoteLastSeqRef.current = 0;
+        setRemoteSession(null);
+        if (showLinkPhoneModal && !savedFixed) {
+          void handleCreateRemoteSession('fixed', accountScope);
+        }
+      }
+    } else if (scopeChanged) {
+      remoteLastSeqRef.current = 0;
+      setRemoteSession(null);
+      if (showLinkPhoneModal) {
+        void handleCreateRemoteSession('variable', accountScope);
+      }
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [accountScope]);
 
   // Poll incoming append-only track additions from linked phones
   useEffect(() => {
@@ -1178,7 +1398,6 @@ export function App() {
 
         if (!res.active) {
           setRemoteSession(null);
-          saveRemoteSession(null);
           return;
         }
 
@@ -1193,7 +1412,12 @@ export function App() {
           if (item.seq > maxSeq) maxSeq = item.seq;
         }
         remoteLastSeqRef.current = maxSeq;
-        saveRemoteSession({ credentials: remoteSession, lastSeq: maxSeq });
+        if (remoteQrMode === 'fixed') {
+          saveFixedRemoteSession(
+            { credentials: remoteSession, lastSeq: maxSeq, paused: false },
+            accountScope
+          );
+        }
 
         const tracksToAppend = fresh.map((item) => item.track);
         setQueueEnded(false);
@@ -1219,9 +1443,19 @@ export function App() {
         );
       } catch (err) {
         if (cancelled) return;
-        if (err instanceof ApiRequestError && (err.status === 403 || err.status === 404 || err.status === 410)) {
+        if (err instanceof ApiRequestError && (err.status === 404 || err.status === 410)) {
+          if (remoteQrMode === 'fixed') {
+            // Silently restore fixed session on cache eviction while tab stayed open
+            void ensureAndActivateFixed(
+              remoteSession,
+              accountScope,
+              remoteLastSeqRef.current
+            ).catch(() => setRemoteSession(null));
+          } else {
+            setRemoteSession(null);
+          }
+        } else if (err instanceof ApiRequestError && err.status === 403) {
           setRemoteSession(null);
-          saveRemoteSession(null);
         }
       }
     };
@@ -1236,7 +1470,13 @@ export function App() {
       window.clearInterval(timer);
       window.removeEventListener('focus', onFocus);
     };
-  }, [remoteSession, showToast]);
+  }, [
+    remoteSession,
+    remoteQrMode,
+    accountScope,
+    ensureAndActivateFixed,
+    showToast,
+  ]);
 
   // Keep linked phones updated with read-only Now Playing info
   useEffect(() => {
@@ -1990,10 +2230,13 @@ export function App() {
         loading={remoteLoading}
         error={remoteError}
         session={remoteSession}
+        qrMode={remoteQrMode}
+        accountLabel={remoteAccountLabel}
         lanHost={lanHost}
         addedHistory={remoteAddedHistory}
         onClose={() => setShowLinkPhoneModal(false)}
-        onStartOrRotateSession={() => void handleCreateRemoteSession()}
+        onQrModeChange={(mode) => void handleChangeRemoteQrMode(mode)}
+        onStartOrRotateSession={() => void handleCreateRemoteSession(remoteQrMode, accountScope)}
         onStopSession={() => void handleStopRemoteSession()}
       />
 

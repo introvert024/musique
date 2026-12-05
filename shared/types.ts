@@ -112,6 +112,8 @@ export type SyncMessage =
   | { type: 'CMD_TOGGLE_FULLSCREEN'; senderId: string }
   | { type: 'CMD_TRACK_ENDED'; senderId: string };
 
+export type RemoteQrMode = 'fixed' | 'variable';
+
 export interface RemoteSessionCredentials {
   sessionId: string;
   hostToken: string;

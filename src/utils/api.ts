@@ -153,6 +153,25 @@ export async function createRemoteSession(): Promise<RemoteSessionCredentials> {
   return (await res.json()) as RemoteSessionCredentials;
 }
 
+export async function ensureRemoteSession(params: {
+  sessionId: string;
+  hostToken: string;
+  guestToken: string;
+  nowPlayingTitle?: string;
+  nowPlayingArtist?: string;
+  queueLength?: number;
+}): Promise<RemoteSessionCredentials> {
+  const res = await fetch('/api/remote/sessions/ensure', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  if (!res.ok) {
+    throw await readErrorJson(res, 'Could not restore fixed phone link session');
+  }
+  return (await res.json()) as RemoteSessionCredentials;
+}
+
 export async function sendRemoteHeartbeat(
   sessionId: string,
   hostToken: string,

@@ -5,18 +5,28 @@ import { metric } from '@vercel/functions';
 import { RemoteSessionError, remoteSessionService } from './remoteSessionService.js';
 import { youtubeService } from './youtubeService.js';
 
+function isPrivateLanIpv4(ip: string): boolean {
+  return (
+    ip.startsWith('192.168.') ||
+    ip.startsWith('10.') ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(ip)
+  );
+}
+
 function getLocalLanHost(): string | undefined {
   if (process.env.VERCEL) return undefined;
   const nets = os.networkInterfaces();
+  let fallbackNonLinkLocal: string | undefined;
   for (const list of Object.values(nets)) {
     if (!list) continue;
     for (const addr of list) {
-      if (addr.family === 'IPv4' && !addr.internal) {
-        return addr.address;
-      }
+      if (addr.family !== 'IPv4' || addr.internal) continue;
+      if (addr.address.startsWith('169.254.')) continue; // Skip Windows APIPA link-local
+      if (isPrivateLanIpv4(addr.address)) return addr.address;
+      if (!fallbackNonLinkLocal) fallbackNonLinkLocal = addr.address;
     }
   }
-  return undefined;
+  return fallbackNonLinkLocal;
 }
 
 function sendRemoteError(res: Response, err: unknown, fallback: string) {
@@ -139,6 +149,22 @@ export function createApp() {
       res.status(201).json(session);
     } catch (err) {
       sendRemoteError(res, err, 'Failed to create phone link session');
+    }
+  });
+
+  app.post('/api/remote/sessions/ensure', async (req, res) => {
+    try {
+      const ensured = await remoteSessionService.ensureSession({
+        sessionId: typeof req.body?.sessionId === 'string' ? req.body.sessionId : '',
+        hostToken: typeof req.body?.hostToken === 'string' ? req.body.hostToken : '',
+        guestToken: typeof req.body?.guestToken === 'string' ? req.body.guestToken : '',
+        nowPlayingTitle: req.body?.nowPlayingTitle,
+        nowPlayingArtist: req.body?.nowPlayingArtist,
+        queueLength: req.body?.queueLength,
+      });
+      res.json(ensured);
+    } catch (err) {
+      sendRemoteError(res, err, 'Failed to restore fixed phone link session');
     }
   });
 

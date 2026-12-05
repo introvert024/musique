@@ -6,6 +6,7 @@ import type {
   DedicatedAudioMode,
   MediaViewMode,
   QueueItem,
+  RemoteQrMode,
   RemoteSessionCredentials,
   RepeatMode,
   SavedQueue,
@@ -19,6 +20,7 @@ const STORAGE_KEYS = {
   recentSearches: 'musique.recentSearches.v1',
   crossfadeDefaultMigration: 'musique.crossfadeDefaultOn.v1',
   remoteSession: 'musique.remoteSession.v1',
+  remoteQrMode: 'musique.remoteQrMode.v1',
 } as const;
 
 export interface PersistedSettings {
@@ -237,34 +239,58 @@ export function parseImportedQueueJson(raw: string): {
 export interface PersistedRemoteSession {
   credentials: RemoteSessionCredentials;
   lastSeq: number;
+  paused?: boolean;
 }
 
-export function loadRemoteSession(): PersistedRemoteSession | null {
+export function loadRemoteQrMode(accountScope?: string): RemoteQrMode {
+  try {
+    const raw = localStorage.getItem(scopedKey(STORAGE_KEYS.remoteQrMode, accountScope));
+    return raw === 'variable' ? 'variable' : 'fixed';
+  } catch {
+    return 'fixed';
+  }
+}
+
+export function saveRemoteQrMode(mode: RemoteQrMode, accountScope?: string): void {
+  try {
+    localStorage.setItem(scopedKey(STORAGE_KEYS.remoteQrMode, accountScope), mode);
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadFixedRemoteSession(
+  accountScope?: string
+): PersistedRemoteSession | null {
   const parsed = safeParse<PersistedRemoteSession | null>(
-    localStorage.getItem(STORAGE_KEYS.remoteSession),
+    localStorage.getItem(scopedKey(STORAGE_KEYS.remoteSession, accountScope)),
     null
   );
   if (
     !parsed ||
     !parsed.credentials?.sessionId ||
     !parsed.credentials?.hostToken ||
-    !parsed.credentials?.guestToken ||
-    Date.now() > parsed.credentials.expiresAt
+    !parsed.credentials?.guestToken
   ) {
     return null;
   }
   return {
     credentials: parsed.credentials,
     lastSeq: typeof parsed.lastSeq === 'number' ? parsed.lastSeq : 0,
+    paused: Boolean(parsed.paused),
   };
 }
 
-export function saveRemoteSession(session: PersistedRemoteSession | null): void {
+export function saveFixedRemoteSession(
+  session: PersistedRemoteSession | null,
+  accountScope?: string
+): void {
+  const key = scopedKey(STORAGE_KEYS.remoteSession, accountScope);
   try {
     if (session) {
-      localStorage.setItem(STORAGE_KEYS.remoteSession, JSON.stringify(session));
+      localStorage.setItem(key, JSON.stringify(session));
     } else {
-      localStorage.removeItem(STORAGE_KEYS.remoteSession);
+      localStorage.removeItem(key);
     }
   } catch {
     // Ignore storage quota errors

@@ -207,6 +207,72 @@ export class RemoteSessionService {
     };
   }
 
+  /**
+   * Re-registers or refreshes a fixed per-account QR session after cache eviction or restart.
+   * Rejects attempts to claim an existing session ID without matching hostToken.
+   */
+  async ensureSession(params: {
+    sessionId: string;
+    hostToken: string;
+    guestToken: string;
+    nowPlayingTitle?: string;
+    nowPlayingArtist?: string;
+    queueLength?: number;
+  }): Promise<RemoteSessionCredentials> {
+    const idOk = /^[a-zA-Z0-9_-]{8,48}$/.test(params.sessionId);
+    const hostOk = /^[a-zA-Z0-9_-]{16,96}$/.test(params.hostToken);
+    const guestOk = /^[a-zA-Z0-9_-]{12,64}$/.test(params.guestToken);
+    if (!idOk || !hostOk || !guestOk) {
+      throw new RemoteSessionError('Invalid fixed session credentials', 400);
+    }
+
+    const now = Date.now();
+    const existing = await this.store.get<StoredSessionMeta>(
+      this.metaKey(params.sessionId)
+    );
+
+    if (existing && !safeTokenMatch(params.hostToken, existing.hostTokenHash)) {
+      throw new RemoteSessionError('Unauthorized fixed session claim', 403);
+    }
+
+    const expiresAt = now + SESSION_TTL_SECONDS * 1000;
+    const meta: StoredSessionMeta = {
+      sessionId: params.sessionId,
+      hostTokenHash: sha256Hex(params.hostToken),
+      guestTokenHash: sha256Hex(params.guestToken),
+      active: true,
+      createdAt: existing?.createdAt ?? now,
+      expiresAt,
+      updatedAt: now,
+      nowPlayingTitle:
+        clampString(params.nowPlayingTitle, 180) || existing?.nowPlayingTitle,
+      nowPlayingArtist:
+        clampString(params.nowPlayingArtist, 120) || existing?.nowPlayingArtist,
+      queueLength:
+        typeof params.queueLength === 'number' && params.queueLength >= 0
+          ? Math.floor(params.queueLength)
+          : existing?.queueLength,
+    };
+
+    const existingInbox = await this.store.get<StoredSessionInbox>(
+      this.inboxKey(params.sessionId)
+    );
+    const inbox: StoredSessionInbox = existingInbox ?? { nextSeq: 1, items: [] };
+
+    await Promise.all([
+      this.store.set(this.metaKey(params.sessionId), meta, SESSION_TTL_SECONDS),
+      this.store.set(this.inboxKey(params.sessionId), inbox, SESSION_TTL_SECONDS),
+    ]);
+
+    return {
+      sessionId: meta.sessionId,
+      hostToken: params.hostToken,
+      guestToken: params.guestToken,
+      createdAt: meta.createdAt,
+      expiresAt: meta.expiresAt,
+    };
+  }
+
   async updateHeartbeat(
     sessionId: string,
     hostToken: string,
