@@ -2773,28 +2773,9 @@ export function App() {
               </div>
             )}
 
-            {/* Floating Pop-Out Top-Right Controls: Show QR + Fullscreen */}
+            {/* Floating Pop-Out Top-Right Controls: Fullscreen */}
             {isPopoutVisible && (
               <div className="absolute top-2.5 right-2.5 z-40 flex items-center gap-1.5 opacity-80 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-200">
-                <button
-                  type="button"
-                  onMouseDown={(e) => e.stopPropagation()}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleToggleQrOverlay();
-                  }}
-                  title={qrOverlayVisible ? 'Hide QR' : 'Show QR in Pop-Out'}
-                  aria-label={qrOverlayVisible ? 'Hide QR' : 'Show QR'}
-                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-medium backdrop-blur-md cursor-pointer ${
-                    qrOverlayVisible
-                      ? 'bg-emerald-500/25 border-emerald-400/50 text-emerald-100'
-                      : 'bg-black/65 hover:bg-black/85 border-white/15 text-zinc-200'
-                  }`}
-                >
-                  <QrCode className="w-3.5 h-3.5 shrink-0" />
-                  <span>{qrOverlayVisible ? 'Hide QR' : 'Show QR'}</span>
-                </button>
-
                 <button
                   type="button"
                   onMouseDown={(e) => e.stopPropagation()}

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Maximize2, Minimize2, Monitor, QrCode } from 'lucide-react';
+import { Maximize2, Minimize2, Monitor } from 'lucide-react';
 import { DEFAULT_CROSSFADE_SETTINGS } from '../../shared/crossfade.js';
 import type {
   DedicatedAudioMode,
@@ -246,29 +246,14 @@ export function DedicatedDisplayView() {
         </div>
       )}
 
-      {/* Top-right Dedicated Display controls: Show QR + Fullscreen */}
+      {/* Top-right Dedicated Display controls: Fullscreen */}
       <div
         className={`absolute top-3 right-3 z-40 flex items-center gap-1.5 transition-opacity duration-200 ${
-          nudgeFullscreenBtn || snapshot?.qrOverlayVisible
+          nudgeFullscreenBtn
             ? 'opacity-100'
             : 'opacity-75 hover:opacity-100 focus-within:opacity-100'
         }`}
       >
-        <button
-          type="button"
-          onClick={() => busRef.current?.post({ type: 'CMD_TOGGLE_QR', senderId })}
-          title={snapshot?.qrOverlayVisible ? 'Hide QR code overlay' : 'Show QR code on Dedicated Display'}
-          aria-label={snapshot?.qrOverlayVisible ? 'Hide QR' : 'Show QR'}
-          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-medium backdrop-blur-md transition cursor-pointer ${
-            snapshot?.qrOverlayVisible
-              ? 'bg-emerald-500/25 border-emerald-400/50 text-emerald-100'
-              : 'bg-black/60 hover:bg-black/80 border-white/15 text-zinc-200'
-          }`}
-        >
-          <QrCode className="w-4 h-4 shrink-0" />
-          <span>{snapshot?.qrOverlayVisible ? 'Hide QR' : 'Show QR'}</span>
-        </button>
-
         <button
           type="button"
           onClick={() => void toggleFullscreen()}
