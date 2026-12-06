@@ -1,7 +1,27 @@
+import type { HeadphoneCuePreviewPayload } from '../../shared/audioDevices.js';
 import type { SyncMessage, SyncPlaybackSnapshot } from '../../shared/types.js';
 
 const CHANNEL_NAME = 'musique-display-sync-v1';
 const SNAPSHOT_KEY = 'musique.sync.snapshot.v1';
+const CUE_PREVIEW_KEY = 'musique.cue.preview.v1';
+
+export function saveCuePreviewSnapshot(payload: HeadphoneCuePreviewPayload): void {
+  try {
+    localStorage.setItem(CUE_PREVIEW_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function loadCuePreviewSnapshot(): HeadphoneCuePreviewPayload | null {
+  try {
+    const raw = localStorage.getItem(CUE_PREVIEW_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as HeadphoneCuePreviewPayload;
+  } catch {
+    return null;
+  }
+}
 
 export function createSyncSenderId(): string {
   return `win-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;

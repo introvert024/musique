@@ -2,6 +2,7 @@ import cors from 'cors';
 import express, { type Response } from 'express';
 import os from 'node:os';
 import { metric } from '@vercel/functions';
+import { detectHostLaptopAudioDevices } from './audioDevicesService.js';
 import { RemoteSessionError, remoteSessionService } from './remoteSessionService.js';
 import { youtubeService } from './youtubeService.js';
 
@@ -52,6 +53,15 @@ export function createApp() {
     const googleClientId =
       process.env.GOOGLE_CLIENT_ID || process.env.VITE_GOOGLE_CLIENT_ID || '';
     res.json({ googleClientId, lanHost: getLocalLanHost() });
+  });
+
+  app.get('/api/audio/devices', async (_req, res) => {
+    const result = await detectHostLaptopAudioDevices();
+    metric('audio.devices.detect', 1, {
+      platform: result.platform,
+      detected: result.hostDevices.length > 0 ? 'true' : 'false',
+    });
+    res.json(result);
   });
 
   app.get('/api/search', async (req, res) => {

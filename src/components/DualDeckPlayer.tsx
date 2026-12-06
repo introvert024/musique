@@ -305,6 +305,17 @@ export function DualDeckPlayer({
               onReady: (e) => {
                 if (disposed) return;
                 readyRef.current[deckId] = true;
+                try {
+                  const iframe = e.target.getIframe?.();
+                  if (iframe) {
+                    iframe.setAttribute(
+                      'allow',
+                      'autoplay; encrypted-media; speaker-selection'
+                    );
+                  }
+                } catch {
+                  // Ignore cross-browser iframe attribute errors
+                }
 
                 const s = propsRef.current;
                 if (

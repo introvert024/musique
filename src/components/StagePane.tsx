@@ -4,6 +4,7 @@ import {
   AudioWaveform,
   ExternalLink,
   Film,
+  Headphones,
   Image as ImageIcon,
   Layers,
   ListMusic,
@@ -87,6 +88,8 @@ interface StagePaneProps {
   onToggleQrOverlay: () => void;
   onQrOverlayLayoutChange?: (layout: QrOverlayLayout) => void;
   onToggleQueueOverlay?: () => void;
+  onOpenAudioDevices?: () => void;
+  audioDevicesCount?: number;
   onOpenQrPopoutWindow: () => void;
   onToggleExternalFullscreen?: () => void;
 }
@@ -140,6 +143,8 @@ export function StagePane({
   onToggleQrOverlay,
   onQrOverlayLayoutChange,
   onToggleQueueOverlay,
+  onOpenAudioDevices,
+  audioDevicesCount = 0,
   onOpenQrPopoutWindow,
   onToggleExternalFullscreen,
 }: StagePaneProps) {
@@ -425,6 +430,20 @@ export function StagePane({
             >
               <ListMusic className="w-3.5 h-3.5 text-rose-400" />
               <span>{queueOverlayVisible ? 'Hide Queue' : 'Show Queue'}</span>
+            </button>
+          )}
+
+          {onOpenAudioDevices && (
+            <button
+              type="button"
+              onClick={onOpenAudioDevices}
+              title="Detect laptop audio devices & route Main AUX vs Headphone Cue"
+              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] text-zinc-300 transition cursor-pointer"
+            >
+              <Headphones className="w-3.5 h-3.5 text-emerald-400" />
+              <span>
+                Audio{audioDevicesCount > 0 ? ` (${audioDevicesCount})` : ''}
+              </span>
             </button>
           )}
         </div>

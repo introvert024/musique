@@ -47,6 +47,7 @@ import type {
   SyncPlaybackSnapshot,
   Track,
 } from '../shared/types.js';
+import { AudioDevicesModal } from './components/AudioDevicesModal.js';
 import { CrossfadeModal } from './components/CrossfadeModal.js';
 import {
   DualDeckPlayer,
@@ -66,6 +67,11 @@ import {
 } from './components/QueuePrebufferWorker.js';
 import { SearchPane } from './components/SearchPane.js';
 import { StagePane } from './components/StagePane.js';
+import {
+  applyWindowPreferredAudioOutput,
+  playDeviceVerificationChime,
+  useAudioDevices,
+} from './hooks/useAudioDevices.js';
 import { useTrackLyrics } from './hooks/useTrackLyrics.js';
 import {
   ApiRequestError,
@@ -106,7 +112,11 @@ import {
   saveSavedQueues,
   saveSettings,
 } from './utils/storage.js';
-import { MusiqueSyncBus, createSyncSenderId } from './utils/sync.js';
+import {
+  MusiqueSyncBus,
+  createSyncSenderId,
+  saveCuePreviewSnapshot,
+} from './utils/sync.js';
 import { loadYouTubeIframeApi, type YTPlayerInstance } from './utils/ytApiLoader.js';
 
 interface BoxRect {
@@ -121,6 +131,7 @@ export function App() {
   const syncBusRef = useRef<MusiqueSyncBus | null>(null);
   const dedicatedWinRef = useRef<Window | null>(null);
   const qrWinRef = useRef<Window | null>(null);
+  const cueWinRef = useRef<Window | null>(null);
   const pipWinRef = useRef<Window | null>(null);
   const pipPlayerRef = useRef<YTPlayerInstance | null>(null);
 
@@ -212,7 +223,9 @@ export function App() {
   );
   const [crossfadeSessionPaused, setCrossfadeSessionPaused] = useState<boolean>(false);
   const [showCrossfadeModal, setShowCrossfadeModal] = useState<boolean>(false);
+  const [showAudioDevicesModal, setShowAudioDevicesModal] = useState<boolean>(false);
   const [editingMixIndex, setEditingMixIndex] = useState<number | null>(null);
+  const audioDevices = useAudioDevices();
   const [isCrossfading, setIsCrossfading] = useState<boolean>(false);
   const [preloadStatus, setPreloadStatus] = useState<PreloadStatus | null>(null);
   const [prebufferMap, setPrebufferMap] = useState<PrebufferMap>({});
@@ -369,6 +382,9 @@ export function App() {
   const ensureQrSessionRef = useRef<() => void>(() => {});
   const toggleQrOverlayRef = useRef<(visible?: boolean) => void>(() => {});
   const toggleQueueOverlayRef = useRef<(visible?: boolean) => void>(() => {});
+  const saveMixFromCueRef = useRef<
+    (outgoingQueueItemId: string, mix: QueueMixTransition) => void
+  >(() => {});
 
   const latestRecInputsRef = useRef({
     googleUser,
@@ -916,6 +932,9 @@ export function App() {
         case 'CMD_TOGGLE_QUEUE_OVERLAY':
           toggleQueueOverlayRef.current(msg.visible);
           break;
+        case 'CMD_APPLY_MASHUP_FROM_CUE':
+          saveMixFromCueRef.current(msg.outgoingQueueItemId, msg.mix);
+          break;
         case 'CMD_TRACK_ENDED':
           handleTrackEnded();
           break;
@@ -1440,6 +1459,61 @@ export function App() {
       showToast(`Testing mashup live — crossfade starts in 4s`);
     },
     [handleSeek, showToast]
+  );
+
+  saveMixFromCueRef.current = handleSaveMixTransition;
+
+  // Apply chosen Main / AUX audio output to the main Musique window when changed
+  useEffect(() => {
+    if (!audioDevices.capabilities.supportsPreferredSinkId) return;
+    if (!audioDevices.mainDeviceId || audioDevices.mainDeviceId === 'default') return;
+    void applyWindowPreferredAudioOutput(window, audioDevices.mainDeviceId);
+  }, [audioDevices.mainDeviceId, audioDevices.capabilities.supportsPreferredSinkId]);
+
+  const handleTestMashupInHeadphones = useCallback(
+    (outgoingQueueItemId: string, mix: QueueMixTransition) => {
+      const idx = queueState.items.findIndex(
+        (item) => item.queueItemId === outgoingQueueItemId
+      );
+      const outgoing = idx >= 0 ? queueState.items[idx] : null;
+      const incoming = idx >= 0 ? queueState.items[idx + 1] ?? null : null;
+      if (!outgoing || !incoming) return;
+
+      saveCuePreviewSnapshot({
+        outgoing,
+        incoming,
+        mix,
+        curve: crossfade.curve,
+        cueDeviceId: audioDevices.cueDeviceId || undefined,
+        cueDeviceLabel: audioDevices.selectedCueDevice?.label,
+        updatedAt: Date.now(),
+      });
+
+      if (cueWinRef.current && !cueWinRef.current.closed) {
+        cueWinRef.current.focus();
+        showToast('Updated mashup in Headphone Cue window');
+        return;
+      }
+
+      const cueWin = window.open(
+        '/cue',
+        'musique_headphone_cue',
+        'width=940,height=660'
+      );
+      if (!cueWin) {
+        showToast('Pop-up blocked — allow pop-ups to open Headphone Cue window');
+        return;
+      }
+      cueWinRef.current = cueWin;
+      showToast('Opened isolated Headphone Cue window');
+    },
+    [
+      queueState.items,
+      crossfade.curve,
+      audioDevices.cueDeviceId,
+      audioDevices.selectedCueDevice,
+      showToast,
+    ]
   );
 
   const handleSaveQueueAs = useCallback(
@@ -2205,6 +2279,7 @@ export function App() {
   // Drop behind modal backdrops when any modal is open so native/composited iframes never occlude modals.
   const anyModalOpen =
     showCrossfadeModal ||
+    showAudioDevicesModal ||
     showLinkPhoneModal ||
     showAuthModal ||
     editingMixIndex !== null;
@@ -2522,6 +2597,8 @@ export function App() {
                 onToggleQrOverlay={() => handleToggleQrOverlay()}
                 onQrOverlayLayoutChange={handleChangeQrOverlayLayout}
                 onToggleQueueOverlay={() => handleToggleQueueOverlay()}
+                onOpenAudioDevices={() => setShowAudioDevicesModal(true)}
+                audioDevicesCount={audioDevices.mergedDevices.length}
                 onOpenQrPopoutWindow={handleOpenQrPopoutWindow}
                 onToggleExternalFullscreen={() => void toggleExternalFullscreen()}
                 onReplayCurrent={() => {
@@ -2669,6 +2746,8 @@ export function App() {
                 onToggleQrOverlay={() => handleToggleQrOverlay()}
                 onQrOverlayLayoutChange={handleChangeQrOverlayLayout}
                 onToggleQueueOverlay={() => handleToggleQueueOverlay()}
+                onOpenAudioDevices={() => setShowAudioDevicesModal(true)}
+                audioDevicesCount={audioDevices.mergedDevices.length}
                 onOpenQrPopoutWindow={handleOpenQrPopoutWindow}
                 onToggleExternalFullscreen={() => void toggleExternalFullscreen()}
                 onReplayCurrent={() => {
@@ -2953,10 +3032,65 @@ export function App() {
         isOutgoingCurrent={editingMixIndex !== null && editingMixIndex === queueState.currentIndex}
         currentPlaybackTime={currentTime}
         liveOutgoingDuration={duration}
+        audioDevices={audioDevices.mergedDevices}
+        routableBrowserDevices={audioDevices.routableBrowserDevices}
+        cueDeviceId={audioDevices.cueDeviceId}
+        labelsHidden={audioDevices.labelsHidden}
+        scanningAudio={audioDevices.scanning}
+        supportsSelectAudioOutput={audioDevices.capabilities.supportsSelectAudioOutput}
+        onSelectCueDevice={audioDevices.setCueDeviceId}
+        onScanAudioDevices={audioDevices.scanDevices}
+        onPickCueDeviceNative={async () => {
+          const picked = await audioDevices.pickAudioOutputNative();
+          if (picked) {
+            audioDevices.setCueDeviceId(picked.id);
+            showToast(`Cue output set to ${picked.label}`);
+          }
+        }}
+        onUnlockAudioLabels={audioDevices.unlockAudioLabels}
+        onPingCueDevice={(id) => playDeviceVerificationChime(id, window)}
+        onOpenAudioDevicesModal={() => setShowAudioDevicesModal(true)}
         onToggleFullSongBuffer={handleToggleFullSongBuffer}
         onSave={handleSaveMixTransition}
         onSaveAndTest={handleSaveAndTestMixTransition}
+        onTestInHeadphones={handleTestMashupInHeadphones}
         onClose={() => setEditingMixIndex(null)}
+      />
+
+      {/* Laptop Audio Devices & Main AUX vs Headphone Cue Modal */}
+      <AudioDevicesModal
+        open={showAudioDevicesModal}
+        devices={audioDevices.mergedDevices}
+        routableBrowserDevices={audioDevices.routableBrowserDevices}
+        mainDeviceId={audioDevices.mainDeviceId}
+        cueDeviceId={audioDevices.cueDeviceId}
+        labelsHidden={audioDevices.labelsHidden}
+        canQueryHost={audioDevices.canQueryHost}
+        scanning={audioDevices.scanning}
+        supportsPreferredSinkId={audioDevices.capabilities.supportsPreferredSinkId}
+        supportsSelectAudioOutput={audioDevices.capabilities.supportsSelectAudioOutput}
+        onSelectMainDevice={async (id) => {
+          audioDevices.setMainDeviceId(id);
+          await applyWindowPreferredAudioOutput(window, id);
+        }}
+        onSelectCueDevice={audioDevices.setCueDeviceId}
+        onScanDevices={audioDevices.scanDevices}
+        onPickAudioOutputNative={async (target) => {
+          const picked = await audioDevices.pickAudioOutputNative();
+          if (!picked) return;
+          if (target === 'main') {
+            audioDevices.setMainDeviceId(picked.id);
+            await applyWindowPreferredAudioOutput(window, picked.id);
+          } else {
+            audioDevices.setCueDeviceId(picked.id);
+          }
+          showToast(
+            `${target === 'main' ? 'Main AUX' : 'Headphone Cue'} set to ${picked.label}`
+          );
+        }}
+        onUnlockLabels={audioDevices.unlockAudioLabels}
+        onPingDevice={(id) => playDeviceVerificationChime(id, window)}
+        onClose={() => setShowAudioDevicesModal(false)}
       />
 
       {/* Link Phone QR Modal (Append-only guest queue) */}

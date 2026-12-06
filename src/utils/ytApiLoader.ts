@@ -25,6 +25,7 @@ export interface YTPlayerInstance {
   getDuration: () => number;
   getPlayerState: () => number;
   getVideoLoadedFraction?: () => number;
+  getIframe?: () => HTMLIFrameElement;
   destroy: () => void;
 }
 

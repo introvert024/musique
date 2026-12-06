@@ -160,6 +160,12 @@ export type SyncMessage =
   | { type: 'CMD_ENSURE_QR'; senderId: string }
   | { type: 'CMD_TOGGLE_QR'; senderId: string; visible?: boolean; layout?: QrOverlayLayout }
   | { type: 'CMD_TOGGLE_QUEUE_OVERLAY'; senderId: string; visible?: boolean }
+  | {
+      type: 'CMD_APPLY_MASHUP_FROM_CUE';
+      senderId: string;
+      outgoingQueueItemId: string;
+      mix: QueueMixTransition;
+    }
   | { type: 'CMD_TRACK_ENDED'; senderId: string };
 
 export type RemoteQrMode = 'fixed' | 'variable';

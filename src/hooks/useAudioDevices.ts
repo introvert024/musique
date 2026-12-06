@@ -1,0 +1,334 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  classifyAudioDeviceCategory,
+  type AudioOutputDeviceInfo,
+  type HostAudioDevicesResponse,
+} from '../../shared/audioDevices.js';
+
+const MAIN_AUDIO_KEY = 'musique.mainAudioDeviceId.v1';
+const CUE_AUDIO_KEY = 'musique.cueAudioDeviceId.v1';
+
+interface MediaDevicesWithAudioOutput extends MediaDevices {
+  selectAudioOutput?: (options?: { deviceId?: string }) => Promise<MediaDeviceInfo>;
+  setPreferredSinkId?: (sinkId: string) => Promise<void>;
+}
+
+interface AudioContextWithSinkId extends AudioContext {
+  setSinkId?: (sinkId: string) => Promise<void>;
+}
+
+function loadSavedDeviceId(key: string, fallback = ''): string {
+  try {
+    return localStorage.getItem(key) || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function saveDeviceId(key: string, deviceId: string): void {
+  try {
+    if (deviceId) {
+      localStorage.setItem(key, deviceId);
+    } else {
+      localStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function checkAudioRoutingCapabilities(win: Window = window): {
+  supportsPreferredSinkId: boolean;
+  supportsSelectAudioOutput: boolean;
+  supportsAudioContextSinkId: boolean;
+} {
+  const md = win.navigator?.mediaDevices as MediaDevicesWithAudioOutput | undefined;
+  const AudioCtx = (win as unknown as {
+    AudioContext?: typeof AudioContext & { prototype?: AudioContextWithSinkId };
+  }).AudioContext;
+  return {
+    supportsPreferredSinkId: Boolean(md && typeof md.setPreferredSinkId === 'function'),
+    supportsSelectAudioOutput: Boolean(md && typeof md.selectAudioOutput === 'function'),
+    supportsAudioContextSinkId: Boolean(
+      AudioCtx?.prototype && typeof AudioCtx.prototype.setSinkId === 'function'
+    ),
+  };
+}
+
+/**
+ * Applies document-level audio output routing to a specific top-level window/tab
+ * (which also covers child frames like YouTube embeds in Chromium `setPreferredSinkId` builds).
+ */
+export async function applyWindowPreferredAudioOutput(
+  targetWindow: Window,
+  deviceId: string
+): Promise<{ ok: boolean; unsupported?: boolean; error?: string }> {
+  const md = targetWindow.navigator?.mediaDevices as
+    | MediaDevicesWithAudioOutput
+    | undefined;
+  if (!md || typeof md.setPreferredSinkId !== 'function') {
+    return {
+      ok: false,
+      unsupported: true,
+      error: 'Browser does not expose document setPreferredSinkId() for cross-origin iframes.',
+    };
+  }
+
+  try {
+    // Empty string resets to system default in the spec; 'default' uses default sink
+    await md.setPreferredSinkId(deviceId === 'default' ? '' : deviceId);
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Unable to switch window audio output',
+    };
+  }
+}
+
+/**
+ * Plays a gentle 2-note DJ verification chime through the specified AudioContext sinkId
+ * so the user can physically confirm headphone/Bluetooth vs speaker routing.
+ */
+export async function playDeviceVerificationChime(
+  deviceId?: string,
+  targetWindow: Window = window
+): Promise<{ ok: boolean; error?: string }> {
+  const AudioCtxCtor = (targetWindow as unknown as {
+    AudioContext?: new (options?: AudioContextOptions & { sinkId?: string }) => AudioContextWithSinkId;
+  }).AudioContext;
+
+  if (!AudioCtxCtor) {
+    return { ok: false, error: 'Web Audio API is unavailable' };
+  }
+
+  let ctx: AudioContextWithSinkId | null = null;
+  try {
+    const cleanSink = deviceId && deviceId !== 'default' ? deviceId : undefined;
+    ctx = new AudioCtxCtor(cleanSink ? { sinkId: cleanSink } : undefined);
+    if (cleanSink && typeof ctx.setSinkId === 'function') {
+      await ctx.setSinkId(cleanSink);
+    }
+    if (ctx.state === 'suspended') {
+      await ctx.resume();
+    }
+
+    const now = ctx.currentTime;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.12, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.08, now + 0.16);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.34);
+    gain.connect(ctx.destination);
+
+    const osc1 = ctx.createOscillator();
+    osc1.type = 'sine';
+    osc1.frequency.setValueAtTime(523.25, now); // C5
+    osc1.frequency.setValueAtTime(783.99, now + 0.12); // G5
+    osc1.connect(gain);
+    osc1.start(now);
+    osc1.stop(now + 0.36);
+
+    window.setTimeout(() => {
+      void ctx?.close().catch(() => {});
+    }, 500);
+
+    return { ok: true };
+  } catch (err) {
+    void ctx?.close().catch(() => {});
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Could not send test chime to device',
+    };
+  }
+}
+
+export function useAudioDevices() {
+  const [browserDevices, setBrowserDevices] = useState<AudioOutputDeviceInfo[]>([]);
+  const [laptopDevices, setLaptopDevices] = useState<AudioOutputDeviceInfo[]>([]);
+  const [canQueryHost, setCanQueryHost] = useState<boolean>(false);
+  const [hostPlatform, setHostPlatform] = useState<string>('');
+  const [labelsHidden, setLabelsHidden] = useState<boolean>(false);
+  const [scanning, setScanning] = useState<boolean>(false);
+  const [lastScanError, setLastScanError] = useState<string | null>(null);
+
+  const [mainDeviceId, setMainDeviceIdState] = useState<string>(() =>
+    loadSavedDeviceId(MAIN_AUDIO_KEY, 'default')
+  );
+  const [cueDeviceId, setCueDeviceIdState] = useState<string>(() =>
+    loadSavedDeviceId(CUE_AUDIO_KEY, '')
+  );
+
+  const capabilities = useMemo(() => checkAudioRoutingCapabilities(window), []);
+
+  const setMainDeviceId = useCallback((id: string) => {
+    const next = id || 'default';
+    setMainDeviceIdState(next);
+    saveDeviceId(MAIN_AUDIO_KEY, next);
+  }, []);
+
+  const setCueDeviceId = useCallback((id: string) => {
+    setCueDeviceIdState(id);
+    saveDeviceId(CUE_AUDIO_KEY, id);
+  }, []);
+
+  const scanDevices = useCallback(async () => {
+    setScanning(true);
+    setLastScanError(null);
+    try {
+      // 1. Enumerate browser MediaDevices outputs
+      const md = navigator.mediaDevices;
+      if (md && typeof md.enumerateDevices === 'function') {
+        const list = await md.enumerateDevices();
+        const outputs = list.filter((d) => d.kind === 'audiooutput');
+        const hasBlankLabel = outputs.some((d) => !d.label.trim());
+        setLabelsHidden(hasBlankLabel && outputs.length > 0);
+
+        const mappedBrowser: AudioOutputDeviceInfo[] = outputs.map((d, idx) => {
+          const fallbackLabel =
+            d.deviceId === 'default'
+              ? 'Default Audio Output'
+              : d.deviceId === 'communications'
+                ? 'Communications Output'
+                : `Audio Output ${idx + 1}`;
+          const label = d.label.trim() || fallbackLabel;
+          return {
+            id: d.deviceId,
+            label,
+            category: classifyAudioDeviceCategory(d.label.trim(), d.deviceId),
+            source: 'browser',
+            isDefault: d.deviceId === 'default',
+            canRouteSinkId: true,
+          };
+        });
+        setBrowserDevices(mappedBrowser);
+      }
+
+      // 2. Query host laptop playback endpoints if running locally on Windows
+      try {
+        const res = await fetch('/api/audio/devices');
+        if (res.ok) {
+          const data = (await res.json()) as HostAudioDevicesResponse;
+          setCanQueryHost(Boolean(data.canQueryHost));
+          setHostPlatform(data.platform || '');
+          setLaptopDevices(Array.isArray(data.hostDevices) ? data.hostDevices : []);
+        }
+      } catch {
+        // Offline / serverless optional
+      }
+    } catch (err) {
+      setLastScanError(
+        err instanceof Error ? err.message : 'Unable to enumerate audio devices'
+      );
+    } finally {
+      setScanning(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void scanDevices();
+    const md = navigator.mediaDevices;
+    if (!md || typeof md.addEventListener !== 'function') return;
+
+    const handleDeviceChange = () => {
+      void scanDevices();
+    };
+    md.addEventListener('devicechange', handleDeviceChange);
+    return () => {
+      md.removeEventListener('devicechange', handleDeviceChange);
+    };
+  }, [scanDevices]);
+
+  const pickAudioOutputNative = useCallback(async (): Promise<AudioOutputDeviceInfo | null> => {
+    const md = navigator.mediaDevices as MediaDevicesWithAudioOutput | undefined;
+    if (!md || typeof md.selectAudioOutput !== 'function') {
+      return null;
+    }
+    try {
+      const picked = await md.selectAudioOutput();
+      const info: AudioOutputDeviceInfo = {
+        id: picked.deviceId,
+        label: picked.label || 'Selected Headphone / Audio Device',
+        category: classifyAudioDeviceCategory(picked.label || '', picked.deviceId),
+        source: 'browser',
+        isDefault: picked.deviceId === 'default',
+        canRouteSinkId: true,
+      };
+      await scanDevices();
+      return info;
+    } catch {
+      return null;
+    }
+  }, [scanDevices]);
+
+  const unlockAudioLabels = useCallback(async (): Promise<boolean> => {
+    const md = navigator.mediaDevices;
+    if (!md || typeof md.getUserMedia !== 'function') {
+      return false;
+    }
+    try {
+      const stream = await md.getUserMedia({ audio: true });
+      for (const track of stream.getTracks()) {
+        track.stop();
+      }
+      await scanDevices();
+      return true;
+    } catch {
+      return false;
+    }
+  }, [scanDevices]);
+
+  const mergedDevices = useMemo(() => {
+    const knownBrowserLabels = new Set(
+      browserDevices
+        .filter((d) => !d.isDefault && d.label)
+        .map((d) => d.label.toLowerCase())
+    );
+    const extraHostDevices = laptopDevices.filter(
+      (hd) => !knownBrowserLabels.has(hd.label.toLowerCase())
+    );
+    return [...browserDevices, ...extraHostDevices];
+  }, [browserDevices, laptopDevices]);
+
+  const routableBrowserDevices = useMemo(
+    () => browserDevices.filter((d) => d.canRouteSinkId),
+    [browserDevices]
+  );
+
+  const selectedMainDevice = useMemo(
+    () =>
+      routableBrowserDevices.find((d) => d.id === mainDeviceId) ??
+      routableBrowserDevices[0] ??
+      null,
+    [routableBrowserDevices, mainDeviceId]
+  );
+
+  const selectedCueDevice = useMemo(
+    () =>
+      mergedDevices.find((d) => d.id === cueDeviceId) ??
+      null,
+    [mergedDevices, cueDeviceId]
+  );
+
+  return {
+    browserDevices,
+    routableBrowserDevices,
+    laptopDevices,
+    mergedDevices,
+    mainDeviceId,
+    cueDeviceId,
+    selectedMainDevice,
+    selectedCueDevice,
+    setMainDeviceId,
+    setCueDeviceId,
+    labelsHidden,
+    canQueryHost,
+    hostPlatform,
+    scanning,
+    lastScanError,
+    capabilities,
+    scanDevices,
+    pickAudioOutputNative,
+    unlockAudioLabels,
+  };
+}
