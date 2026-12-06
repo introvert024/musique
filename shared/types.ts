@@ -128,6 +128,9 @@ export interface SyncPlaybackSnapshot {
   qrOverlayVisible?: boolean;
   qrOverlayLayout?: QrOverlayLayout;
   qrAccountLabel?: string;
+  queueOverlayVisible?: boolean;
+  upcomingQueue?: RemoteQueuePreviewItem[];
+  upcomingTotalCount?: number;
   remoteAddedCount?: number;
   remoteRecentItems?: Array<{
     requestId: string;
@@ -156,6 +159,7 @@ export type SyncMessage =
   | { type: 'CMD_TOGGLE_FULLSCREEN'; senderId: string }
   | { type: 'CMD_ENSURE_QR'; senderId: string }
   | { type: 'CMD_TOGGLE_QR'; senderId: string; visible?: boolean; layout?: QrOverlayLayout }
+  | { type: 'CMD_TOGGLE_QUEUE_OVERLAY'; senderId: string; visible?: boolean }
   | { type: 'CMD_TRACK_ENDED'; senderId: string };
 
 export type RemoteQrMode = 'fixed' | 'variable';

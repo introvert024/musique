@@ -13,6 +13,7 @@ import {
 } from '../utils/sync.js';
 import { useTrackLyrics } from '../hooks/useTrackLyrics.js';
 import { DualDeckPlayer, type DualDeckTarget } from './DualDeckPlayer.js';
+import { PublicQueueOverlay } from './PublicQueueOverlay.js';
 import { QrCornerOverlay } from './QrCodeVisual.js';
 
 export function DedicatedDisplayView() {
@@ -229,18 +230,12 @@ export function DedicatedDisplayView() {
         </div>
       )}
 
-      {/* Synced QR Overlay for Dedicated Display */}
-      {snapshot?.qrOverlayVisible && (
-        <div
-          className={
-            snapshot.qrOverlayLayout === 'fullscreen'
-              ? 'absolute inset-0 z-40'
-              : 'absolute bottom-5 right-5 z-40'
-          }
-        >
+      {/* Synced Audience Overlays for Dedicated Display */}
+      {snapshot?.qrOverlayVisible && snapshot.qrOverlayLayout === 'fullscreen' ? (
+        <div className="absolute inset-0 z-40">
           <QrCornerOverlay
             joinUrl={snapshot.qrJoinUrl || ''}
-            layout={snapshot.qrOverlayLayout ?? 'corner'}
+            layout="fullscreen"
             addedCount={snapshot.remoteAddedCount ?? 0}
             onClose={() =>
               busRef.current?.post({
@@ -251,6 +246,42 @@ export function DedicatedDisplayView() {
             }
           />
         </div>
+      ) : (
+        (snapshot?.qrOverlayVisible || snapshot?.queueOverlayVisible) && (
+          <div className="absolute bottom-5 right-5 z-40 flex items-end justify-end gap-3">
+            {snapshot?.qrOverlayVisible && (
+              <QrCornerOverlay
+                joinUrl={snapshot.qrJoinUrl || ''}
+                layout="corner"
+                addedCount={snapshot.remoteAddedCount ?? 0}
+                onClose={() =>
+                  busRef.current?.post({
+                    type: 'CMD_TOGGLE_QR',
+                    senderId,
+                    visible: false,
+                  })
+                }
+              />
+            )}
+
+            {snapshot?.queueOverlayVisible && (
+              <PublicQueueOverlay
+                items={snapshot.upcomingQueue ?? []}
+                totalUpcoming={
+                  snapshot.upcomingTotalCount ?? snapshot.upcomingQueue?.length ?? 0
+                }
+                repeatMode={snapshot.repeatMode}
+                onClose={() =>
+                  busRef.current?.post({
+                    type: 'CMD_TOGGLE_QUEUE_OVERLAY',
+                    senderId,
+                    visible: false,
+                  })
+                }
+              />
+            )}
+          </div>
+        )
       )}
 
       {/* Top-right Dedicated Display controls: Fullscreen */}

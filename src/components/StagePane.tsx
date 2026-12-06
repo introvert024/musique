@@ -6,6 +6,7 @@ import {
   Film,
   Image as ImageIcon,
   Layers,
+  ListMusic,
   Lock,
   Maximize2,
   Minimize2,
@@ -31,8 +32,10 @@ import type {
   MediaViewMode,
   QrOverlayLayout,
   QueueItem,
+  RemoteQueuePreviewItem,
   RepeatMode,
 } from '../../shared/types.js';
+import { PublicQueueOverlay } from './PublicQueueOverlay.js';
 import { QrCornerOverlay } from './QrCodeVisual.js';
 
 interface StagePaneProps {
@@ -63,6 +66,9 @@ interface StagePaneProps {
   qrOverlayLayout?: QrOverlayLayout;
   qrJoinUrl?: string;
   remoteAddedCount?: number;
+  queueOverlayVisible?: boolean;
+  upcomingQueue?: RemoteQueuePreviewItem[];
+  upcomingTotalCount?: number;
   stageSlotRef: RefObject<HTMLDivElement | null>;
   onTogglePlay: () => void;
   onPrev: () => void;
@@ -80,6 +86,7 @@ interface StagePaneProps {
   onOpenCrossfade: () => void;
   onToggleQrOverlay: () => void;
   onQrOverlayLayoutChange?: (layout: QrOverlayLayout) => void;
+  onToggleQueueOverlay?: () => void;
   onOpenQrPopoutWindow: () => void;
   onToggleExternalFullscreen?: () => void;
 }
@@ -112,6 +119,9 @@ export function StagePane({
   qrOverlayLayout = 'corner',
   qrJoinUrl = '',
   remoteAddedCount = 0,
+  queueOverlayVisible = false,
+  upcomingQueue = [],
+  upcomingTotalCount = upcomingQueue.length,
   stageSlotRef,
   onTogglePlay,
   onPrev,
@@ -129,6 +139,7 @@ export function StagePane({
   onOpenCrossfade,
   onToggleQrOverlay,
   onQrOverlayLayoutChange,
+  onToggleQueueOverlay,
   onOpenQrPopoutWindow,
   onToggleExternalFullscreen,
 }: StagePaneProps) {
@@ -395,6 +406,27 @@ export function StagePane({
               </>
             )}
           </div>
+
+          {onToggleQueueOverlay && (
+            <button
+              type="button"
+              onClick={onToggleQueueOverlay}
+              title={
+                queueOverlayVisible
+                  ? 'Hide upcoming queue from display'
+                  : 'Show upcoming songs in bottom-right of display'
+              }
+              aria-pressed={queueOverlayVisible}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium border transition cursor-pointer ${
+                queueOverlayVisible
+                  ? 'bg-rose-500/20 border-rose-400/45 text-rose-100'
+                  : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-zinc-300'
+              }`}
+            >
+              <ListMusic className="w-3.5 h-3.5 text-rose-400" />
+              <span>{queueOverlayVisible ? 'Hide Queue' : 'Show Queue'}</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -568,24 +600,40 @@ export function StagePane({
             </div>
           )}
 
-          {/* QR Overlay on Stage when player host is absent or externalized */}
-          {qrOverlayVisible && (!currentTrack || isExternalDisplay) && (
-            <div
-              className={
-                !isExternalDisplay && qrOverlayLayout === 'fullscreen'
-                  ? 'absolute inset-0 z-40'
-                  : 'absolute bottom-3 right-3 z-40'
-              }
-            >
-              <QrCornerOverlay
-                joinUrl={qrJoinUrl}
-                layout={isExternalDisplay ? 'corner' : qrOverlayLayout}
-                addedCount={remoteAddedCount}
-                onClose={onToggleQrOverlay}
-                onPopoutWindow={onOpenQrPopoutWindow}
-              />
-            </div>
-          )}
+          {/* Public QR & Upcoming Queue Overlays on Stage when player host is absent or externalized */}
+          {(!currentTrack || isExternalDisplay) &&
+            (qrOverlayVisible || queueOverlayVisible) &&
+            (!isExternalDisplay && qrOverlayVisible && qrOverlayLayout === 'fullscreen' ? (
+              <div className="absolute inset-0 z-40">
+                <QrCornerOverlay
+                  joinUrl={qrJoinUrl}
+                  layout="fullscreen"
+                  addedCount={remoteAddedCount}
+                  onClose={onToggleQrOverlay}
+                  onPopoutWindow={onOpenQrPopoutWindow}
+                />
+              </div>
+            ) : (
+              <div className="absolute bottom-3 right-3 z-40 flex items-end justify-end gap-2.5">
+                {qrOverlayVisible && (
+                  <QrCornerOverlay
+                    joinUrl={qrJoinUrl}
+                    layout="corner"
+                    addedCount={remoteAddedCount}
+                    onClose={onToggleQrOverlay}
+                    onPopoutWindow={onOpenQrPopoutWindow}
+                  />
+                )}
+                {queueOverlayVisible && !isExternalDisplay && (
+                  <PublicQueueOverlay
+                    items={upcomingQueue}
+                    totalUpcoming={upcomingTotalCount}
+                    repeatMode={repeatMode}
+                    onClose={onToggleQueueOverlay}
+                  />
+                )}
+              </div>
+            ))}
         </div>
       </div>
 
