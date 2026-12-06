@@ -22,6 +22,7 @@ export interface DualDeckTarget {
   itemKey: string;
   trigger: 'manual' | 'auto' | 'instant';
   resumeTime?: number;
+  fadeDurationSeconds?: number;
 }
 
 export interface PreloadStatus {
@@ -32,6 +33,7 @@ export interface PreloadStatus {
 interface DualDeckPlayerProps {
   target: DualDeckTarget | null;
   nextTrack?: Track | null;
+  nextTrackStartSeconds?: number;
   active: boolean;
   isPlaying: boolean;
   volume: number;
@@ -65,6 +67,7 @@ type DeckId = 0 | 1;
 export function DualDeckPlayer({
   target,
   nextTrack = null,
+  nextTrackStartSeconds = 0,
   active,
   isPlaying,
   volume,
@@ -125,6 +128,7 @@ export function DualDeckPlayer({
   const prebufferRef = useRef<{
     deckId: DeckId;
     videoId: string;
+    startSeconds: number;
     status: 'buffering' | 'ready';
     startedAt: number;
   } | null>(null);
@@ -381,13 +385,14 @@ export function DualDeckPlayer({
                         duration: dur,
                         loadedFraction: frac,
                         elapsedMs: Date.now() - currentWarm.startedAt,
+                        startSeconds: currentWarm.startSeconds,
                         targetSeconds: TARGET_PREBUFFER_SECONDS,
                         maxWaitMs: 7500,
                       });
                       if (!progress.ready) return;
 
                       e.target.pauseVideo();
-                      e.target.seekTo(0, true);
+                      e.target.seekTo(currentWarm.startSeconds, true);
                     } catch {
                       return;
                     }
@@ -402,6 +407,7 @@ export function DualDeckPlayer({
                     prebufferRef.current = {
                       deckId,
                       videoId: warm.videoId,
+                      startSeconds: currentWarm.startSeconds,
                       status: 'ready',
                       startedAt: currentWarm.startedAt,
                     };
@@ -517,15 +523,21 @@ export function DualDeckPlayer({
       hadPreviousTrack &&
       isPlaying &&
       triggerKind !== null &&
-      shouldCrossfadeOnTrigger(crossfade, crossfadeSessionPaused, triggerKind);
+      shouldCrossfadeOnTrigger(
+        crossfade,
+        crossfadeSessionPaused,
+        triggerKind,
+        target.fadeDurationSeconds
+      );
 
+    const targetStartSeconds = Math.max(0, target.resumeTime || 0);
     const otherDeck: DeckId = currDeck === 0 ? 1 : 0;
     const prebufferedMatch =
       prebufferRef.current &&
       prebufferRef.current.deckId === otherDeck &&
       prebufferRef.current.videoId === target.track.videoId &&
       prebufferRef.current.status === 'ready' &&
-      (target.resumeTime || 0) < 0.5;
+      Math.abs(prebufferRef.current.startSeconds - targetStartSeconds) < 1;
 
     // Cancel any ongoing standby pre-buffering since we are switching decks now
     clearPrebufferTimers();
@@ -553,7 +565,8 @@ export function DualDeckPlayer({
       callbacksRef.current.onCrossfadeStateChange?.(true);
 
       const newPlayer = playersRef.current[newDeck];
-      const durationMs = Math.max(500, crossfade.durationSeconds * 1000);
+      const effectiveFadeSec = target.fadeDurationSeconds ?? crossfade.durationSeconds;
+      const durationMs = Math.max(300, effectiveFadeSec * 1000);
 
       try {
         if (newPlayer) {
@@ -564,14 +577,15 @@ export function DualDeckPlayer({
           pendingFadeStartRef.current = { oldDeck, newDeck, durationMs };
 
           if (prebufferedMatch) {
-            if ((newPlayer.getCurrentTime?.() || 0) > 0.35) {
-              newPlayer.seekTo(0, true);
+            const curT = newPlayer.getCurrentTime?.() || 0;
+            if (Math.abs(curT - targetStartSeconds) > 0.35) {
+              newPlayer.seekTo(targetStartSeconds, true);
             }
             newPlayer.playVideo();
           } else {
             newPlayer.loadVideoById({
               videoId: target.track.videoId,
-              startSeconds: target.resumeTime || 0,
+              startSeconds: targetStartSeconds,
             });
           }
 
@@ -626,8 +640,9 @@ export function DualDeckPlayer({
           if (muted) newPlayer.mute();
           else newPlayer.unMute();
           newPlayer.setVolume(volume);
-          if ((newPlayer.getCurrentTime?.() || 0) > 0.35) {
-            newPlayer.seekTo(0, true);
+          const curT = newPlayer.getCurrentTime?.() || 0;
+          if (Math.abs(curT - targetStartSeconds) > 0.35) {
+            newPlayer.seekTo(targetStartSeconds, true);
           }
           newPlayer.playVideo();
         } catch {
@@ -717,11 +732,13 @@ export function DualDeckPlayer({
     }
 
     const standbyDeck: DeckId = activeDeck === 0 ? 1 : 0;
+    const desiredStartSeconds = Math.max(0, nextTrackStartSeconds || 0);
     const existing = prebufferRef.current;
     if (
       existing &&
       existing.deckId === standbyDeck &&
-      existing.videoId === nextTrack.videoId
+      existing.videoId === nextTrack.videoId &&
+      Math.abs(existing.startSeconds - desiredStartSeconds) < 1
     ) {
       return;
     }
@@ -742,6 +759,7 @@ export function DualDeckPlayer({
       prebufferRef.current = {
         deckId: standbyDeck,
         videoId: nextTrack.videoId,
+        startSeconds: desiredStartSeconds,
         status: 'buffering',
         startedAt: Date.now(),
       };
@@ -764,7 +782,7 @@ export function DualDeckPlayer({
         standbyPlayer.setVolume(0);
         standbyPlayer.loadVideoById({
           videoId: nextTrack.videoId,
-          startSeconds: 0,
+          startSeconds: desiredStartSeconds,
         });
 
         // Failsafe if player takes longer than 8.5s to finish 10s standby warmup
@@ -778,13 +796,14 @@ export function DualDeckPlayer({
             try {
               standbyPlayer.mute();
               standbyPlayer.pauseVideo();
-              standbyPlayer.seekTo(0, true);
+              standbyPlayer.seekTo(cur.startSeconds, true);
             } catch {
               // Ignore
             }
             prebufferRef.current = {
               deckId: standbyDeck,
               videoId: cur.videoId,
+              startSeconds: cur.startSeconds,
               status: 'ready',
               startedAt: cur.startedAt,
             };
@@ -813,6 +832,7 @@ export function DualDeckPlayer({
     activeDeck,
     target?.track.videoId,
     nextTrack?.videoId,
+    nextTrackStartSeconds,
     crossfade.preloadNextTrack,
   ]);
 

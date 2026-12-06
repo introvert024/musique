@@ -12,6 +12,8 @@ import {
   Smartphone,
 } from 'lucide-react';
 import {
+  evaluateOutgoingCrossfadeTrigger,
+  isMatchingMixTransition,
   shouldCrossfadeOnTrigger,
   type CrossfadeSettings,
 } from '../shared/crossfade.js';
@@ -34,6 +36,7 @@ import type {
   GoogleUserProfile,
   MediaViewMode,
   QueueItem,
+  QueueMixTransition,
   RecommendationsResponse,
   RemoteQrMode,
   RemoteQueueRequestItem,
@@ -52,6 +55,7 @@ import {
 import { FloatingQrPopout } from './components/FloatingQrPopout.js';
 import { GoogleAuthModal } from './components/GoogleAuthModal.js';
 import { LinkPhoneModal } from './components/LinkPhoneModal.js';
+import { MashupTransitionModal } from './components/MashupTransitionModal.js';
 import { QrCornerOverlay } from './components/QrCodeVisual.js';
 import { QueuePane } from './components/QueuePane.js';
 import {
@@ -204,6 +208,7 @@ export function App() {
   );
   const [crossfadeSessionPaused, setCrossfadeSessionPaused] = useState<boolean>(false);
   const [showCrossfadeModal, setShowCrossfadeModal] = useState<boolean>(false);
+  const [editingMixIndex, setEditingMixIndex] = useState<number | null>(null);
   const [isCrossfading, setIsCrossfading] = useState<boolean>(false);
   const [preloadStatus, setPreloadStatus] = useState<PreloadStatus | null>(null);
   const [prebufferMap, setPrebufferMap] = useState<PrebufferMap>({});
@@ -216,6 +221,7 @@ export function App() {
   const [transitionInfo, setTransitionInfo] = useState<{
     trigger: 'manual' | 'auto' | 'instant';
     nonce: number;
+    fadeDurationSeconds?: number;
   }>({ trigger: 'instant', nonce: 0 });
   const autoCrossfadeItemRef = useRef<string | null>(null);
   const [seekRequest, setSeekRequest] = useState<{ seconds: number; nonce: number } | null>(
@@ -616,6 +622,22 @@ export function App() {
     [senderId]
   );
 
+  const getPairMixTransition = useCallback(
+    (outgoing: QueueItem | undefined, incoming: QueueItem | undefined) => {
+      if (!outgoing || !incoming) {
+        return { startSeconds: 0, fadeDurationSeconds: undefined };
+      }
+      if (!isMatchingMixTransition(outgoing.mixTransition, incoming.queueItemId)) {
+        return { startSeconds: 0, fadeDurationSeconds: undefined };
+      }
+      return {
+        startSeconds: Math.max(0, outgoing.mixTransition?.nextStartAtSeconds ?? 0),
+        fadeDurationSeconds: outgoing.mixTransition?.fadeDurationSeconds,
+      };
+    },
+    []
+  );
+
   // Strictly manual track advancement (NEVER adds random songs)
   const handleTrackEnded = useCallback(() => {
     const s = latestStateRef.current;
@@ -634,10 +656,10 @@ export function App() {
 
     setQueueEnded(false);
     setPlayerError(null);
-    setCurrentTime(0);
-    resumeTimeRef.current = 0;
 
     if (res.replaySame) {
+      setCurrentTime(0);
+      resumeTimeRef.current = 0;
       if (shouldCrossfadeOnTrigger(s.crossfade, s.crossfadeSessionPaused, 'auto')) {
         setTransitionInfo((t) => ({ trigger: 'auto', nonce: t.nonce + 1 }));
         setIsPlaying(true);
@@ -650,66 +672,96 @@ export function App() {
       return;
     }
 
-    setTransitionInfo((t) => ({ trigger: 'auto', nonce: t.nonce + 1 }));
+    const outgoing = s.queueState.items[s.queueState.currentIndex];
+    const incoming = s.queueState.items[res.nextIndex];
+    const pairMix = getPairMixTransition(outgoing, incoming);
+
+    setCurrentTime(pairMix.startSeconds);
+    resumeTimeRef.current = pairMix.startSeconds;
+    setTransitionInfo((t) => ({
+      trigger: 'auto',
+      nonce: t.nonce + 1,
+      fadeDurationSeconds: pairMix.fadeDurationSeconds,
+    }));
     setQueueState((prev) => ({ ...prev, currentIndex: res.nextIndex }));
     setIsPlaying(true);
-  }, [broadcastSnapshot]);
+  }, [broadcastSnapshot, getPairMixTransition]);
 
-  // Trigger natural auto-advance crossfade before the outgoing track finishes
-  const maybeTriggerAutoCrossfade = useCallback((curr: number, dur: number) => {
-    const s = latestStateRef.current;
-    if (!s.currentTrack || !s.isPlaying || s.isCrossfading) return;
-    if (!shouldCrossfadeOnTrigger(s.crossfade, s.crossfadeSessionPaused, 'auto')) return;
-    if (dur <= s.crossfade.durationSeconds + 2 || curr < 1) return;
+  // Trigger natural auto-advance crossfade (supports end-of-track and custom mid-song mashup points)
+  const maybeTriggerAutoCrossfade = useCallback(
+    (curr: number, dur: number) => {
+      const s = latestStateRef.current;
+      if (!s.currentTrack || !s.isPlaying || s.isCrossfading) return;
 
-    const remaining = dur - curr;
-    if (remaining > s.crossfade.durationSeconds) return;
+      const adv = advanceTrack(
+        s.queueState.items.length,
+        s.queueState.currentIndex,
+        s.repeatMode
+      );
+      if (!adv.shouldPlay) return;
 
-    const itemKey = `${s.currentTrack.queueItemId}-${s.queueState.currentIndex}`;
-    if (autoCrossfadeItemRef.current === itemKey) return;
+      const nextItem = adv.replaySame
+        ? s.currentTrack
+        : s.queueState.items[adv.nextIndex];
+      const evalRes = evaluateOutgoingCrossfadeTrigger({
+        currentTime: curr,
+        duration: dur,
+        settings: s.crossfade,
+        sessionPaused: s.crossfadeSessionPaused,
+        mix: adv.replaySame ? null : s.currentTrack.mixTransition,
+        nextQueueItemId: nextItem?.queueItemId,
+      });
+      if (!evalRes.shouldTrigger) return;
 
-    const adv = advanceTrack(
-      s.queueState.items.length,
-      s.queueState.currentIndex,
-      s.repeatMode
-    );
-    if (!adv.shouldPlay) return;
+      const itemKey = `${s.currentTrack.queueItemId}-${s.queueState.currentIndex}-${
+        nextItem?.queueItemId ?? 'same'
+      }`;
+      if (autoCrossfadeItemRef.current === itemKey) return;
 
-    autoCrossfadeItemRef.current = itemKey;
-    setQueueEnded(false);
-    setPlayerError(null);
-    setCurrentTime(0);
-    resumeTimeRef.current = 0;
-    setTransitionInfo((t) => ({ trigger: 'auto', nonce: t.nonce + 1 }));
-    if (!adv.replaySame) {
-      setQueueState((prev) => ({ ...prev, currentIndex: adv.nextIndex }));
-    }
-    setIsPlaying(true);
-  }, []);
+      autoCrossfadeItemRef.current = itemKey;
+      setQueueEnded(false);
+      setPlayerError(null);
+      setCurrentTime(evalRes.nextStartAtSeconds);
+      resumeTimeRef.current = evalRes.nextStartAtSeconds;
+      setTransitionInfo((t) => ({
+        trigger: 'auto',
+        nonce: t.nonce + 1,
+        fadeDurationSeconds: evalRes.fadeDurationSeconds,
+      }));
+      if (!adv.replaySame) {
+        setQueueState((prev) => ({ ...prev, currentIndex: adv.nextIndex }));
+      }
+      setIsPlaying(true);
+    },
+    []
+  );
 
   const handleNext = useCallback(() => {
     const s = latestStateRef.current;
     const { items, currentIndex } = s.queueState;
     if (items.length === 0) return;
 
-    if (currentIndex + 1 < items.length) {
-      setQueueEnded(false);
-      setPlayerError(null);
-      setCurrentTime(0);
-      resumeTimeRef.current = 0;
-      setTransitionInfo((t) => ({ trigger: 'manual', nonce: t.nonce + 1 }));
-      setQueueState((prev) => ({ ...prev, currentIndex: prev.currentIndex + 1 }));
-      setIsPlaying(true);
-    } else if (s.repeatMode === 'all') {
-      setQueueEnded(false);
-      setPlayerError(null);
-      setCurrentTime(0);
-      resumeTimeRef.current = 0;
-      setTransitionInfo((t) => ({ trigger: 'manual', nonce: t.nonce + 1 }));
-      setQueueState((prev) => ({ ...prev, currentIndex: 0 }));
-      setIsPlaying(true);
-    }
-  }, []);
+    const nextIdx =
+      currentIndex + 1 < items.length
+        ? currentIndex + 1
+        : s.repeatMode === 'all'
+          ? 0
+          : -1;
+    if (nextIdx < 0) return;
+
+    const pairMix = getPairMixTransition(items[currentIndex], items[nextIdx]);
+    setQueueEnded(false);
+    setPlayerError(null);
+    setCurrentTime(pairMix.startSeconds);
+    resumeTimeRef.current = pairMix.startSeconds;
+    setTransitionInfo((t) => ({
+      trigger: 'manual',
+      nonce: t.nonce + 1,
+      fadeDurationSeconds: pairMix.fadeDurationSeconds,
+    }));
+    setQueueState((prev) => ({ ...prev, currentIndex: nextIdx }));
+    setIsPlaying(true);
+  }, [getPairMixTransition]);
 
   const handlePrev = useCallback(() => {
     const s = latestStateRef.current;
@@ -1323,6 +1375,45 @@ export function App() {
       prev === 'off' ? 'all' : prev === 'all' ? 'one' : 'off'
     );
   }, []);
+
+  const handleSaveMixTransition = useCallback(
+    (outgoingQueueItemId: string, mix: QueueMixTransition | undefined) => {
+      autoCrossfadeItemRef.current = null;
+      setQueueState((prev) => ({
+        ...prev,
+        items: prev.items.map((item) =>
+          item.queueItemId === outgoingQueueItemId
+            ? { ...item, mixTransition: mix }
+            : item
+        ),
+      }));
+      showToast(
+        mix ? 'Saved custom mashup transition' : 'Reset transition to default'
+      );
+    },
+    [showToast]
+  );
+
+  const handleSaveAndTestMixTransition = useCallback(
+    (outgoingQueueItemId: string, mix: QueueMixTransition) => {
+      autoCrossfadeItemRef.current = null;
+      setQueueState((prev) => ({
+        ...prev,
+        items: prev.items.map((item) =>
+          item.queueItemId === outgoingQueueItemId
+            ? { ...item, mixTransition: mix }
+            : item
+        ),
+      }));
+      const targetOut = mix.mixOutAtSeconds ?? 10;
+      const previewSeek = Math.max(0, targetOut - 4);
+      setQueueEnded(false);
+      handleSeek(previewSeek);
+      setIsPlaying(true);
+      showToast(`Testing mashup live — crossfade starts in 4s`);
+    },
+    [handleSeek, showToast]
+  );
 
   const handleSaveQueueAs = useCallback(
     (name: string) => {
@@ -2035,12 +2126,25 @@ export function App() {
       itemKey: `${currentTrack.queueItemId}-${transitionInfo.nonce}`,
       trigger: transitionInfo.trigger,
       resumeTime: resumeTimeRef.current,
+      fadeDurationSeconds: transitionInfo.fadeDurationSeconds,
     };
   }, [currentTrack, transitionInfo]);
 
+  const nextTrackStartSeconds = useMemo(() => {
+    if (!currentTrack || !nextUpTrack) return 0;
+    if (!isMatchingMixTransition(currentTrack.mixTransition, nextUpTrack.queueItemId)) {
+      return 0;
+    }
+    return Math.max(0, currentTrack.mixTransition?.nextStartAtSeconds ?? 0);
+  }, [currentTrack, nextUpTrack]);
+
   // Single persistent host geometry (keeps YT iframe alive with ZERO reload between Stage & Popout!)
   // Drop behind modal backdrops when any modal is open so native/composited iframes never occlude modals.
-  const anyModalOpen = showCrossfadeModal || showLinkPhoneModal || showAuthModal;
+  const anyModalOpen =
+    showCrossfadeModal ||
+    showLinkPhoneModal ||
+    showAuthModal ||
+    editingMixIndex !== null;
   const hostStyle: React.CSSProperties = !currentTrack
     ? { display: 'none' }
     : anyModalOpen
@@ -2388,6 +2492,7 @@ export function App() {
                 savedQueues={savedQueues}
                 activeQueueName={activeQueueName}
                 crossfadeEnabled={crossfade.enabled}
+                crossfadeDurationSeconds={crossfade.durationSeconds}
                 crossfadeSessionControlEnabled={crossfade.sessionControlEnabled}
                 crossfadeSessionPaused={crossfadeSessionPaused}
                 preloadStatus={preloadStatus}
@@ -2398,6 +2503,9 @@ export function App() {
                 onClearQueue={handleClearQueue}
                 onShuffleOwnQueue={handleShuffleOwnQueue}
                 onToggleCrossfadeSessionPaused={handleToggleCrossfadeSessionPaused}
+                onOpenCrossfade={() => setShowCrossfadeModal(true)}
+                onEditMixTransition={(idx) => setEditingMixIndex(idx)}
+                onClearMixTransition={(id) => handleSaveMixTransition(id, undefined)}
                 onCycleRepeat={handleCycleRepeat}
                 onSaveQueueAs={handleSaveQueueAs}
                 onLoadSavedQueue={handleLoadSavedQueue}
@@ -2512,6 +2620,7 @@ export function App() {
                 savedQueues={savedQueues}
                 activeQueueName={activeQueueName}
                 crossfadeEnabled={crossfade.enabled}
+                crossfadeDurationSeconds={crossfade.durationSeconds}
                 crossfadeSessionControlEnabled={crossfade.sessionControlEnabled}
                 crossfadeSessionPaused={crossfadeSessionPaused}
                 preloadStatus={preloadStatus}
@@ -2525,6 +2634,9 @@ export function App() {
                 onClearQueue={handleClearQueue}
                 onShuffleOwnQueue={handleShuffleOwnQueue}
                 onToggleCrossfadeSessionPaused={handleToggleCrossfadeSessionPaused}
+                onOpenCrossfade={() => setShowCrossfadeModal(true)}
+                onEditMixTransition={(idx) => setEditingMixIndex(idx)}
+                onClearMixTransition={(id) => handleSaveMixTransition(id, undefined)}
                 onCycleRepeat={handleCycleRepeat}
                 onSaveQueueAs={handleSaveQueueAs}
                 onLoadSavedQueue={handleLoadSavedQueue}
@@ -2567,6 +2679,7 @@ export function App() {
             <DualDeckPlayer
               target={dualDeckTarget}
               nextTrack={nextUpTrack}
+              nextTrackStartSeconds={nextTrackStartSeconds}
               active={isLocalAudioActive}
               isPlaying={isPlaying}
               volume={volume}
@@ -2717,6 +2830,27 @@ export function App() {
         }}
         onToggleSessionPaused={handleToggleCrossfadeSessionPaused}
         onClose={() => setShowCrossfadeModal(false)}
+      />
+
+      {/* Per-Transition Mashup Editor Modal */}
+      <MashupTransitionModal
+        open={editingMixIndex !== null}
+        outgoing={
+          editingMixIndex !== null ? (queueState.items[editingMixIndex] ?? null) : null
+        }
+        incoming={
+          editingMixIndex !== null
+            ? (queueState.items[editingMixIndex + 1] ?? null)
+            : null
+        }
+        defaultFadeDurationSeconds={crossfade.durationSeconds}
+        crossfadeEnabled={crossfade.enabled && !crossfadeSessionPaused}
+        isOutgoingCurrent={editingMixIndex !== null && editingMixIndex === queueState.currentIndex}
+        currentPlaybackTime={currentTime}
+        liveOutgoingDuration={duration}
+        onSave={handleSaveMixTransition}
+        onSaveAndTest={handleSaveAndTestMixTransition}
+        onClose={() => setEditingMixIndex(null)}
       />
 
       {/* Link Phone QR Modal (Append-only guest queue) */}

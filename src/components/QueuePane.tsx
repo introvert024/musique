@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  AudioWaveform,
   ChevronDown,
   ChevronRight,
   Download,
@@ -13,10 +14,12 @@ import {
   Repeat1,
   Save,
   Shuffle,
+  Sparkles,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
+import { isMatchingMixTransition } from '../../shared/crossfade.js';
 import { formatDuration } from '../../shared/url.js';
 import type { QueueItem, RepeatMode, SavedQueue } from '../../shared/types.js';
 import type { PreloadStatus } from './DualDeckPlayer.js';
@@ -31,6 +34,7 @@ interface QueuePaneProps {
   savedQueues: SavedQueue[];
   activeQueueName: string;
   crossfadeEnabled?: boolean;
+  crossfadeDurationSeconds?: number;
   crossfadeSessionControlEnabled?: boolean;
   crossfadeSessionPaused?: boolean;
   preloadStatus?: PreloadStatus | null;
@@ -41,6 +45,9 @@ interface QueuePaneProps {
   onClearQueue: () => void;
   onShuffleOwnQueue: () => void;
   onToggleCrossfadeSessionPaused?: () => void;
+  onOpenCrossfade?: () => void;
+  onEditMixTransition?: (outgoingIndex: number) => void;
+  onClearMixTransition?: (outgoingQueueItemId: string) => void;
   onCycleRepeat: () => void;
   onSaveQueueAs: (name: string) => void;
   onLoadSavedQueue: (saved: SavedQueue, mode: 'replace' | 'append') => void;
@@ -56,6 +63,7 @@ export function QueuePane({
   savedQueues,
   activeQueueName,
   crossfadeEnabled = false,
+  crossfadeDurationSeconds = 5,
   crossfadeSessionControlEnabled = false,
   crossfadeSessionPaused = false,
   preloadStatus = null,
@@ -66,6 +74,9 @@ export function QueuePane({
   onClearQueue,
   onShuffleOwnQueue,
   onToggleCrossfadeSessionPaused,
+  onOpenCrossfade,
+  onEditMixTransition,
+  onClearMixTransition,
   onCycleRepeat,
   onSaveQueueAs,
   onLoadSavedQueue,
@@ -307,6 +318,23 @@ export function QueuePane({
           </span>
 
           <div className="flex items-center gap-1 shrink-0">
+            {onOpenCrossfade && (
+              <button
+                type="button"
+                onClick={onOpenCrossfade}
+                title="Change global crossfade time, curve & settings"
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-medium transition cursor-pointer ${
+                  crossfadeEnabled && !crossfadeSessionPaused
+                    ? 'bg-sky-500/15 hover:bg-sky-500/25 border-sky-400/35 text-sky-200'
+                    : 'bg-white/[0.04] hover:bg-white/[0.1] border-white/10 text-zinc-400'
+                }`}
+              >
+                <AudioWaveform className="w-3 h-3 text-sky-400 shrink-0" />
+                <span className="tabular-nums">
+                  {crossfadeEnabled ? `${crossfadeDurationSeconds}s` : 'Off'}
+                </span>
+              </button>
+            )}
             <button
               type="button"
               onPointerDown={() => {
@@ -590,9 +618,83 @@ export function QueuePane({
                     </div>
                   )}
 
-                  {activeAndUpNext.map((item, offset) =>
-                    renderQueueRow(item, splitIdx + offset, false)
-                  )}
+                  {activeAndUpNext.map((item, offset) => {
+                    const idx = splitIdx + offset;
+                    const nextItem = items[idx + 1];
+                    const mix = item.mixTransition;
+                    const hasCustomMix =
+                      Boolean(nextItem) &&
+                      isMatchingMixTransition(mix, nextItem?.queueItemId);
+
+                    const parts: string[] = [];
+                    if (mix && hasCustomMix) {
+                      if (typeof mix.mixOutAtSeconds === 'number') {
+                        parts.push(`out ${formatDuration(mix.mixOutAtSeconds)}`);
+                      }
+                      if (
+                        typeof mix.nextStartAtSeconds === 'number' &&
+                        mix.nextStartAtSeconds > 0
+                      ) {
+                        parts.push(`in ${formatDuration(mix.nextStartAtSeconds)}`);
+                      }
+                      if (typeof mix.fadeDurationSeconds === 'number') {
+                        parts.push(`${mix.fadeDurationSeconds}s`);
+                      }
+                    }
+
+                    return (
+                      <div key={item.queueItemId} className="space-y-1">
+                        {renderQueueRow(item, idx, false)}
+
+                        {nextItem && onEditMixTransition && (
+                          <div className="flex items-center justify-center px-3">
+                            {hasCustomMix ? (
+                              <div className="w-full flex items-center justify-between gap-1.5 rounded-lg bg-gradient-to-r from-rose-500/15 via-sky-500/15 to-emerald-500/15 border border-rose-400/35 px-2.5 py-1 text-[10px]">
+                                <button
+                                  type="button"
+                                  onClick={() => onEditMixTransition(idx)}
+                                  className="flex items-center gap-1.5 min-w-0 flex-1 text-left text-rose-100 hover:text-white cursor-pointer"
+                                >
+                                  <Sparkles className="w-3 h-3 text-rose-300 shrink-0" />
+                                  <span className="font-semibold shrink-0">
+                                    Mashup
+                                  </span>
+                                  <span className="truncate text-zinc-300">
+                                    • {parts.join(' • ')}
+                                  </span>
+                                </button>
+                                {onClearMixTransition && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onClearMixTransition(item.queueItemId)
+                                    }
+                                    title="Reset transition to default"
+                                    aria-label="Reset mashup transition"
+                                    className="p-0.5 text-zinc-400 hover:text-white cursor-pointer shrink-0"
+                                  >
+                                    <X className="w-3 h-3" />
+                                  </button>
+                                )}
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => onEditMixTransition(idx)}
+                                title="Set mid-song crossfade / mashup transition between these 2 songs"
+                                className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] text-zinc-500 hover:text-rose-200 hover:bg-white/[0.06] border border-transparent hover:border-white/10 transition cursor-pointer"
+                              >
+                                <Sparkles className="w-2.5 h-2.5" />
+                                <span>
+                                  Mashup / Mix ({crossfadeDurationSeconds}s)
+                                </span>
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </>
               );
             })()}

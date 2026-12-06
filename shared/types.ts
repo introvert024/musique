@@ -15,11 +15,23 @@ export interface Track {
   source: TrackSource;
 }
 
+export interface QueueMixTransition {
+  /** Target next queueItemId this transition bridges into (prevents stale triggers after reorder) */
+  targetQueueItemId: string;
+  /** Seconds into this track to begin crossfade (undefined = normal end of song) */
+  mixOutAtSeconds?: number;
+  /** Seconds into the next track to start playback at (undefined = 0:00) */
+  nextStartAtSeconds?: number;
+  /** Custom crossfade duration in seconds for this transition (undefined = global setting) */
+  fadeDurationSeconds?: number;
+}
+
 export interface QueueItem extends Track {
   queueItemId: string;
   addedAt: number;
   addedBy?: string;
   remoteRequestId?: string;
+  mixTransition?: QueueMixTransition;
 }
 
 export type MediaViewMode = 'video' | 'picture' | 'lyrics';

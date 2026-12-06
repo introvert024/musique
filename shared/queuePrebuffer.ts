@@ -51,9 +51,13 @@ export function evaluateBufferProgress(params: {
   duration: number;
   loadedFraction: number;
   elapsedMs: number;
+  startSeconds?: number;
   targetSeconds?: number;
   maxWaitMs?: number;
 }): { ready: boolean; bufferedSeconds: number } {
+  const startSec = Number.isFinite(params.startSeconds)
+    ? Math.max(0, params.startSeconds!)
+    : 0;
   const target = params.targetSeconds ?? TARGET_PREBUFFER_SECONDS;
   const maxWaitMs = params.maxWaitMs ?? 11_000;
   const curr = Number.isFinite(params.currentTime) ? Math.max(0, params.currentTime) : 0;
@@ -62,12 +66,16 @@ export function evaluateBufferProgress(params: {
     ? Math.max(0, Math.min(1, params.loadedFraction))
     : 0;
 
-  const loadedSec = dur > 0 && frac > 0 ? Math.max(curr, frac * dur) : curr;
-  const requiredSec = computeBufferedTargetSeconds(dur, target);
-  const bufferedSeconds = Math.min(target, Math.max(0, Math.round(loadedSec)));
+  const remainingFromStart = dur > startSec ? dur - startSec : dur;
+  const playedAhead = Math.max(0, curr - startSec);
+  const loadedAhead =
+    dur > 0 && frac > 0 ? Math.max(playedAhead, frac * dur - startSec) : playedAhead;
+  const requiredSec = computeBufferedTargetSeconds(remainingFromStart, target);
+  const bufferedSeconds = Math.min(target, Math.max(0, Math.round(loadedAhead)));
 
-  const readyByFractionOrCurr = curr >= 0.35 && loadedSec >= requiredSec;
-  const readyByTimeout = params.elapsedMs >= maxWaitMs && (curr >= 0.25 || frac > 0);
+  const readyByFractionOrCurr = playedAhead >= 0.35 && loadedAhead >= requiredSec;
+  const readyByTimeout =
+    params.elapsedMs >= maxWaitMs && (playedAhead >= 0.25 || frac > 0);
 
   return {
     ready: readyByFractionOrCurr || readyByTimeout,

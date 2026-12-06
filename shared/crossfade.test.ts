@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  clampCrossfadeDuration,
   DEFAULT_CROSSFADE_SETTINGS,
   evaluateCrossfadeGains,
+  evaluateOutgoingCrossfadeTrigger,
+  isMatchingMixTransition,
   shouldCrossfadeOnTrigger,
 } from './crossfade.js';
 
@@ -45,5 +48,60 @@ describe('crossfade curve math and trigger rules', () => {
     expect(shouldCrossfadeOnTrigger({ ...active, onAutoAdvance: false }, false, 'auto')).toBe(
       false
     );
+  });
+
+  it('clamps custom crossfade durations between 0.5s and 20s in 0.5s increments', () => {
+    expect(clampCrossfadeDuration(0.1)).toBe(0.5);
+    expect(clampCrossfadeDuration(7.4)).toBe(7.5);
+    expect(clampCrossfadeDuration(35)).toBe(20);
+  });
+
+  it('triggers mid-song mashup crossfades cleanly with custom entry offset & fade time', () => {
+    const mix = {
+      targetQueueItemId: 'song-b',
+      mixOutAtSeconds: 75,
+      nextStartAtSeconds: 42,
+      fadeDurationSeconds: 8.5,
+    };
+
+    // Before mid-song mix-out point: does not trigger even though track is playing
+    const before = evaluateOutgoingCrossfadeTrigger({
+      currentTime: 74,
+      duration: 210,
+      settings: DEFAULT_CROSSFADE_SETTINGS,
+      sessionPaused: false,
+      mix,
+      nextQueueItemId: 'song-b',
+    });
+    expect(before.shouldTrigger).toBe(false);
+    expect(before.fadeDurationSeconds).toBe(8.5);
+    expect(before.nextStartAtSeconds).toBe(42);
+
+    // At/past mid-song mix-out point: triggers immediately into Track B's 0:42 drop
+    const atPoint = evaluateOutgoingCrossfadeTrigger({
+      currentTime: 75.2,
+      duration: 210,
+      settings: DEFAULT_CROSSFADE_SETTINGS,
+      sessionPaused: false,
+      mix,
+      nextQueueItemId: 'song-b',
+    });
+    expect(atPoint.shouldTrigger).toBe(true);
+    expect(atPoint.fadeDurationSeconds).toBe(8.5);
+    expect(atPoint.nextStartAtSeconds).toBe(42);
+
+    // If queue was reordered so Song C follows instead of Song B, mashup override is ignored cleanly
+    expect(isMatchingMixTransition(mix, 'song-c')).toBe(false);
+    const reordered = evaluateOutgoingCrossfadeTrigger({
+      currentTime: 76,
+      duration: 210,
+      settings: DEFAULT_CROSSFADE_SETTINGS,
+      sessionPaused: false,
+      mix,
+      nextQueueItemId: 'song-c',
+    });
+    expect(reordered.shouldTrigger).toBe(false);
+    expect(reordered.nextStartAtSeconds).toBe(0);
+    expect(reordered.fadeDurationSeconds).toBe(DEFAULT_CROSSFADE_SETTINGS.durationSeconds);
   });
 });

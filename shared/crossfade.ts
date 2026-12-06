@@ -4,6 +4,17 @@ export type CrossfadeCurve =
   | 'linear'
   | 'exponential';
 
+export const MIN_CROSSFADE_SECONDS = 0.5;
+export const MAX_CROSSFADE_SECONDS = 20;
+export const CROSSFADE_DURATION_PRESETS = [1, 3, 5, 8, 12, 16] as const;
+
+export interface MixTransitionSpec {
+  targetQueueItemId?: string;
+  mixOutAtSeconds?: number;
+  nextStartAtSeconds?: number;
+  fadeDurationSeconds?: number;
+}
+
 export interface CrossfadeSettings {
   enabled: boolean;
   curve: CrossfadeCurve;
@@ -23,6 +34,15 @@ export const DEFAULT_CROSSFADE_SETTINGS: CrossfadeSettings = {
   sessionControlEnabled: true,
   preloadNextTrack: true,
 };
+
+export function clampCrossfadeDuration(seconds: number): number {
+  if (!Number.isFinite(seconds)) return DEFAULT_CROSSFADE_SETTINGS.durationSeconds;
+  const clamped = Math.max(
+    MIN_CROSSFADE_SECONDS,
+    Math.min(MAX_CROSSFADE_SECONDS, seconds)
+  );
+  return Math.round(clamped * 2) / 2;
+}
 
 export const CROSSFADE_CURVE_LABELS: Record<CrossfadeCurve, string> = {
   'smooth-s-curve': 'Smooth S-curve',
@@ -70,10 +90,93 @@ export function evaluateCrossfadeGains(
 export function shouldCrossfadeOnTrigger(
   settings: CrossfadeSettings,
   sessionPaused: boolean,
-  trigger: 'manual' | 'auto'
+  trigger: 'manual' | 'auto',
+  overrideDurationSeconds?: number
 ): boolean {
-  if (!settings.enabled || sessionPaused || settings.durationSeconds <= 0) {
+  const effectiveDuration = overrideDurationSeconds ?? settings.durationSeconds;
+  if (!settings.enabled || sessionPaused || effectiveDuration <= 0) {
     return false;
   }
   return trigger === 'manual' ? settings.onManualSkip : settings.onAutoAdvance;
+}
+
+export function isMatchingMixTransition(
+  mix: MixTransitionSpec | undefined | null,
+  nextQueueItemId?: string
+): boolean {
+  if (!mix) return false;
+  if (mix.targetQueueItemId && nextQueueItemId && mix.targetQueueItemId !== nextQueueItemId) {
+    return false;
+  }
+  return (
+    typeof mix.mixOutAtSeconds === 'number' ||
+    typeof mix.nextStartAtSeconds === 'number' ||
+    typeof mix.fadeDurationSeconds === 'number'
+  );
+}
+
+/**
+ * Resolves whether the currently playing outgoing track should initiate
+ * auto-crossfade into the next track, supporting custom mid-song mashup mix-out points,
+ * custom incoming start offsets, and per-transition crossfade durations.
+ */
+export function evaluateOutgoingCrossfadeTrigger(params: {
+  currentTime: number;
+  duration: number;
+  settings: CrossfadeSettings;
+  sessionPaused: boolean;
+  mix?: MixTransitionSpec | null;
+  nextQueueItemId?: string;
+}): {
+  shouldTrigger: boolean;
+  fadeDurationSeconds: number;
+  nextStartAtSeconds: number;
+} {
+  const { currentTime, duration, settings, sessionPaused, mix, nextQueueItemId } = params;
+  const activeMix = isMatchingMixTransition(mix, nextQueueItemId) ? mix! : null;
+
+  const fadeDurationSeconds = clampCrossfadeDuration(
+    typeof activeMix?.fadeDurationSeconds === 'number'
+      ? activeMix.fadeDurationSeconds
+      : settings.durationSeconds
+  );
+  const nextStartAtSeconds =
+    typeof activeMix?.nextStartAtSeconds === 'number' &&
+    Number.isFinite(activeMix.nextStartAtSeconds) &&
+    activeMix.nextStartAtSeconds > 0
+      ? Math.floor(activeMix.nextStartAtSeconds)
+      : 0;
+
+  if (!settings.enabled || sessionPaused || !settings.onAutoAdvance || fadeDurationSeconds <= 0) {
+    return { shouldTrigger: false, fadeDurationSeconds, nextStartAtSeconds };
+  }
+
+  // Mid-song mashup trigger: crossfade starts directly at mixOutAtSeconds
+  if (
+    typeof activeMix?.mixOutAtSeconds === 'number' &&
+    Number.isFinite(activeMix.mixOutAtSeconds) &&
+    activeMix.mixOutAtSeconds >= 0.5
+  ) {
+    const safeOutPoint =
+      duration > 2
+        ? Math.min(activeMix.mixOutAtSeconds, Math.max(0.5, duration - 1))
+        : activeMix.mixOutAtSeconds;
+    return {
+      shouldTrigger: currentTime >= safeOutPoint,
+      fadeDurationSeconds,
+      nextStartAtSeconds,
+    };
+  }
+
+  // Standard end-of-track crossfade trigger
+  if (duration <= fadeDurationSeconds + 2 || currentTime < 1) {
+    return { shouldTrigger: false, fadeDurationSeconds, nextStartAtSeconds };
+  }
+
+  const remaining = duration - currentTime;
+  return {
+    shouldTrigger: remaining <= fadeDurationSeconds,
+    fadeDurationSeconds,
+    nextStartAtSeconds,
+  };
 }

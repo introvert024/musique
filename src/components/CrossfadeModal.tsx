@@ -1,8 +1,12 @@
 import { useMemo, useState } from 'react';
 import { AudioWaveform, Info, Pause, Play, X } from 'lucide-react';
 import {
+  clampCrossfadeDuration,
   CROSSFADE_CURVE_LABELS,
+  CROSSFADE_DURATION_PRESETS,
   evaluateCrossfadeGains,
+  MAX_CROSSFADE_SECONDS,
+  MIN_CROSSFADE_SECONDS,
   type CrossfadeCurve,
   type CrossfadeSettings,
 } from '../../shared/crossfade.js';
@@ -275,33 +279,70 @@ export function CrossfadeModal({
           </div>
 
           {/* Crossfade Duration */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
               <div>
                 <div className="text-sm font-medium text-white">
                   Crossfade duration
                 </div>
                 <div className="text-xs text-zinc-400">
                   {settings.durationSeconds}{' '}
-                  {settings.durationSeconds === 1 ? 'second' : 'seconds'}
+                  {settings.durationSeconds === 1 ? 'second' : 'seconds'} ({MIN_CROSSFADE_SECONDS}s – {MAX_CROSSFADE_SECONDS}s)
                 </div>
               </div>
-              <span className="rounded-lg bg-white/[0.06] border border-white/10 px-2.5 py-1 text-xs font-semibold tabular-nums text-sky-300">
-                {settings.durationSeconds}s
-              </span>
+              <div className="flex items-center gap-1">
+                <input
+                  type="number"
+                  min={MIN_CROSSFADE_SECONDS}
+                  max={MAX_CROSSFADE_SECONDS}
+                  step={0.5}
+                  value={settings.durationSeconds}
+                  onChange={(e) => {
+                    const next = Number(e.target.value);
+                    if (Number.isFinite(next)) {
+                      onChange({
+                        ...settings,
+                        durationSeconds: clampCrossfadeDuration(next),
+                      });
+                    }
+                  }}
+                  aria-label="Crossfade duration exact seconds"
+                  className="w-16 rounded-lg bg-[#161622] border border-white/15 px-2 py-1 text-xs text-right font-semibold tabular-nums text-sky-300 focus:outline-none focus:border-sky-400"
+                />
+                <span className="text-xs text-zinc-400">s</span>
+              </div>
             </div>
             <input
               type="range"
-              min={1}
-              max={12}
-              step={1}
+              min={MIN_CROSSFADE_SECONDS}
+              max={MAX_CROSSFADE_SECONDS}
+              step={0.5}
               value={settings.durationSeconds}
               onChange={(e) =>
-                onChange({ ...settings, durationSeconds: Number(e.target.value) })
+                onChange({
+                  ...settings,
+                  durationSeconds: clampCrossfadeDuration(Number(e.target.value)),
+                })
               }
               aria-label="Crossfade duration seconds"
               className="w-full h-1.5 rounded-full accent-sky-500 bg-white/15 cursor-pointer"
             />
+            <div className="flex flex-wrap gap-1.5">
+              {CROSSFADE_DURATION_PRESETS.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => onChange({ ...settings, durationSeconds: preset })}
+                  className={`rounded-lg px-2.5 py-1 text-[11px] font-medium border transition cursor-pointer ${
+                    settings.durationSeconds === preset
+                      ? 'bg-sky-500 text-white border-sky-400'
+                      : 'bg-white/[0.05] hover:bg-white/[0.1] border-white/10 text-zinc-300'
+                  }`}
+                >
+                  {preset}s
+                </button>
+              ))}
+            </div>
           </div>
 
           {/* Crossfade on Manual Skip */}
