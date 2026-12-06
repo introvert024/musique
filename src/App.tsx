@@ -2448,7 +2448,6 @@ export function App() {
                 isExternalFullscreen={isPopoutFullscreen}
                 qrOverlayVisible={qrOverlayVisible}
                 qrJoinUrl={qrJoinUrl}
-                qrMode={remoteQrMode}
                 remoteAddedCount={remoteAddedHistory.length}
                 stageSlotRef={stageSlotRef}
                 onTogglePlay={() => {
@@ -2590,7 +2589,6 @@ export function App() {
                 isExternalFullscreen={isPopoutFullscreen}
                 qrOverlayVisible={qrOverlayVisible}
                 qrJoinUrl={qrJoinUrl}
-                qrMode={remoteQrMode}
                 remoteAddedCount={remoteAddedHistory.length}
                 stageSlotRef={stageSlotRef}
                 onTogglePlay={() => {
@@ -2767,7 +2765,6 @@ export function App() {
               >
                 <QrCornerOverlay
                   joinUrl={qrJoinUrl}
-                  qrMode={remoteQrMode}
                   compact={isPopoutVisible && !isPopoutFullscreen}
                   addedCount={remoteAddedHistory.length}
                   onClose={() => handleToggleQrOverlay(false)}

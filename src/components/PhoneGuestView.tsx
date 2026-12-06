@@ -413,7 +413,7 @@ export function PhoneGuestView() {
               </div>
               <div className="text-[11px] text-zinc-400 flex items-center gap-1">
                 <ShieldCheck className="w-3 h-3 text-emerald-400 shrink-0" />
-                <span>Add-only phone guest</span>
+                <span>Search &amp; request songs</span>
               </div>
             </div>
           </div>
@@ -675,15 +675,15 @@ export function PhoneGuestView() {
             <div className="rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5 flex items-center gap-2 text-xs text-zinc-300">
               <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
               <span>
-                Live queue (view-only) — see what is up next and when your songs play.
+                Live queue — see what is up next and when your songs play.
               </span>
             </div>
 
             {status?.repeatMode && status.repeatMode !== 'off' && (
               <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200">
                 {status.repeatMode === 'one'
-                  ? 'Host has Repeat Current Song on — queue waits until repeat is turned off.'
-                  : 'Host has Repeat Queue on — upcoming songs loop in order.'}
+                  ? 'Repeat current song is active.'
+                  : 'Queue loop is active — upcoming songs repeat in order.'}
               </div>
             )}
 

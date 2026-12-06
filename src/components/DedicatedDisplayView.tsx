@@ -234,7 +234,6 @@ export function DedicatedDisplayView() {
         <div className="absolute bottom-5 right-5 z-40">
           <QrCornerOverlay
             joinUrl={snapshot.qrJoinUrl || ''}
-            qrMode={snapshot.qrMode}
             addedCount={snapshot.remoteAddedCount ?? 0}
             onClose={() =>
               busRef.current?.post({

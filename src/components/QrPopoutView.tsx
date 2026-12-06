@@ -138,7 +138,7 @@ export function QrPopoutView() {
                 }`}
               />
               <span className="truncate text-zinc-200 font-medium">
-                {nowPlaying ? nowPlaying.title : 'Queue idle on host'}
+                {nowPlaying ? nowPlaying.title : 'Ready for requests'}
               </span>
             </div>
             <span className="text-[11px] text-emerald-300 tabular-nums shrink-0 font-semibold">

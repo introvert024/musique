@@ -30,7 +30,6 @@ import type {
   DisplayTarget,
   MediaViewMode,
   QueueItem,
-  RemoteQrMode,
   RepeatMode,
 } from '../../shared/types.js';
 import { QrCornerOverlay } from './QrCodeVisual.js';
@@ -61,7 +60,6 @@ interface StagePaneProps {
   isExternalFullscreen?: boolean;
   qrOverlayVisible?: boolean;
   qrJoinUrl?: string;
-  qrMode?: RemoteQrMode;
   remoteAddedCount?: number;
   stageSlotRef: RefObject<HTMLDivElement | null>;
   onTogglePlay: () => void;
@@ -109,7 +107,6 @@ export function StagePane({
   isExternalFullscreen = false,
   qrOverlayVisible = false,
   qrJoinUrl = '',
-  qrMode = 'fixed',
   remoteAddedCount = 0,
   stageSlotRef,
   onTogglePlay,
@@ -536,7 +533,6 @@ export function StagePane({
             <div className="absolute bottom-3 right-3 z-40">
               <QrCornerOverlay
                 joinUrl={qrJoinUrl}
-                qrMode={qrMode}
                 addedCount={remoteAddedCount}
                 onClose={onToggleQrOverlay}
                 onPopoutWindow={onOpenQrPopoutWindow}

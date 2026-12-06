@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { ExternalLink, Loader2, X } from 'lucide-react';
-import type { RemoteQrMode } from '../../shared/types.js';
 
 export function QrCodeGraphic({
   value,
@@ -57,7 +56,6 @@ export function QrCodeGraphic({
 
 interface QrCornerOverlayProps {
   joinUrl: string;
-  qrMode?: RemoteQrMode;
   compact?: boolean;
   addedCount?: number;
   onClose: () => void;
@@ -69,7 +67,6 @@ interface QrCornerOverlayProps {
  */
 export function QrCornerOverlay({
   joinUrl,
-  qrMode = 'fixed',
   compact = false,
   addedCount = 0,
   onClose,
@@ -119,16 +116,11 @@ export function QrCornerOverlay({
         <QrCodeGraphic value={joinUrl} size={compact ? 180 : 240} />
       </div>
 
-      <div className="mt-1.5 flex items-center justify-between gap-1 text-[10px] text-zinc-400 px-0.5">
-        <span className="truncate">
-          {qrMode === 'fixed' ? 'Fixed QR' : 'Session QR'}
-        </span>
-        {addedCount > 0 && (
-          <span className="text-emerald-300 font-semibold tabular-nums shrink-0">
-            +{addedCount}
-          </span>
-        )}
-      </div>
+      {addedCount > 0 && (
+        <div className="mt-1.5 flex justify-end text-[10px] text-emerald-300 font-semibold tabular-nums px-0.5">
+          +{addedCount} added
+        </div>
+      )}
     </div>
   );
 }
