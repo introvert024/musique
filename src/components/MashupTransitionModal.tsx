@@ -1,13 +1,15 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AudioWaveform,
   Bluetooth,
   Disc3,
   Headphones,
+  Pause,
   Play,
   RefreshCw,
   RotateCcw,
   Sparkles,
+  Square,
   Unlock,
   Volume2,
   X,
@@ -20,11 +22,15 @@ import {
 import {
   clampCrossfadeDuration,
   CROSSFADE_DURATION_PRESETS,
+  DEFAULT_CROSSFADE_SETTINGS,
+  evaluateOutgoingCrossfadeTrigger,
   MAX_CROSSFADE_SECONDS,
   MIN_CROSSFADE_SECONDS,
+  type CrossfadeCurve,
 } from '../../shared/crossfade.js';
 import type { QueueItem, QueueMixTransition } from '../../shared/types.js';
 import { formatDuration } from '../../shared/url.js';
+import { DualDeckPlayer, type DualDeckTarget } from './DualDeckPlayer.js';
 import { TrackThumbnail } from './TrackThumbnail.js';
 
 interface MashupTransitionModalProps {
@@ -32,6 +38,7 @@ interface MashupTransitionModalProps {
   outgoing: QueueItem | null;
   incoming: QueueItem | null;
   defaultFadeDurationSeconds: number;
+  crossfadeCurve: CrossfadeCurve;
   crossfadeEnabled: boolean;
   preloadFullSong: boolean;
   isOutgoingCurrent: boolean;
@@ -40,25 +47,27 @@ interface MashupTransitionModalProps {
   audioDevices: AudioOutputDeviceInfo[];
   routableBrowserDevices: AudioOutputDeviceInfo[];
   cueDeviceId: string;
+  cueVolume: number;
+  cueMuted: boolean;
   labelsHidden: boolean;
   scanningAudio: boolean;
   supportsSelectAudioOutput: boolean;
+  supportsPreferredSinkId: boolean;
   onSelectCueDevice: (deviceId: string) => void;
+  onCueVolumeChange: (volume: number) => void;
+  onToggleCueMute: () => void;
   onScanAudioDevices: () => Promise<void>;
   onPickCueDeviceNative: () => Promise<void>;
   onUnlockAudioLabels: () => Promise<boolean>;
   onPingCueDevice: (deviceId?: string) => Promise<{ ok: boolean; error?: string }>;
   onOpenAudioDevicesModal: () => void;
+  onInlineCueStateChange: (active: boolean) => void;
   onToggleFullSongBuffer: () => void;
   onSave: (
     outgoingQueueItemId: string,
     mix: QueueMixTransition | undefined
   ) => void;
   onSaveAndTest: (
-    outgoingQueueItemId: string,
-    mix: QueueMixTransition
-  ) => void;
-  onTestInHeadphones: (
     outgoingQueueItemId: string,
     mix: QueueMixTransition
   ) => void;
@@ -303,6 +312,7 @@ export function MashupTransitionModal({
   outgoing,
   incoming,
   defaultFadeDurationSeconds,
+  crossfadeCurve,
   crossfadeEnabled,
   preloadFullSong,
   isOutgoingCurrent,
@@ -311,19 +321,24 @@ export function MashupTransitionModal({
   audioDevices,
   routableBrowserDevices,
   cueDeviceId,
+  cueVolume,
+  cueMuted,
   labelsHidden,
   scanningAudio,
   supportsSelectAudioOutput,
+  supportsPreferredSinkId,
   onSelectCueDevice,
+  onCueVolumeChange,
+  onToggleCueMute,
   onScanAudioDevices,
   onPickCueDeviceNative,
   onUnlockAudioLabels,
   onPingCueDevice,
   onOpenAudioDevicesModal,
+  onInlineCueStateChange,
   onToggleFullSongBuffer,
   onSave,
   onSaveAndTest,
-  onTestInHeadphones,
   onClose,
 }: MashupTransitionModalProps) {
   const outgoingMaxSeconds = Math.max(
@@ -349,6 +364,35 @@ export function MashupTransitionModal({
 
   const [useCustomDuration, setUseCustomDuration] = useState(false);
   const [fadeSeconds, setFadeSeconds] = useState(defaultFadeDurationSeconds);
+
+  // Inline Headphone Cue Preview State (plays directly inside modal overlay without opening popups)
+  const [cuePreviewActive, setCuePreviewActive] = useState(false);
+  const [cuePlaying, setCuePlaying] = useState(false);
+  const [cueDeckMode, setCueDeckMode] = useState<'outgoing' | 'incoming'>('outgoing');
+  const [cueNonce, setCueNonce] = useState(0);
+  const [cueTime, setCueTime] = useState(0);
+  const [cueCrossfading, setCueCrossfading] = useState(false);
+  const [cueSpec, setCueSpec] = useState<QueueMixTransition | null>(null);
+  const cueAutoFiredRef = useRef<number | null>(null);
+
+  const stopInlineCue = useCallback(() => {
+    cueAutoFiredRef.current = null;
+    setCuePreviewActive(false);
+    setCuePlaying(false);
+    setCueCrossfading(false);
+    setCueDeckMode('outgoing');
+    onInlineCueStateChange(false);
+  }, [onInlineCueStateChange]);
+
+  useEffect(() => {
+    if (!open) {
+      cueAutoFiredRef.current = null;
+      setCuePreviewActive(false);
+      setCuePlaying(false);
+      setCueCrossfading(false);
+      onInlineCueStateChange(false);
+    }
+  }, [open, onInlineCueStateChange]);
 
   useEffect(() => {
     if (!open || !outgoing || !incoming) return;
@@ -387,6 +431,89 @@ export function MashupTransitionModal({
   const deck2Bars = useMemo(
     () => buildWaveformBars(incoming ? `${incoming.videoId}-${incoming.title}` : 'deck2', 46),
     [incoming]
+  );
+
+  const inlineCueFadeSec = clampCrossfadeDuration(
+    cueSpec?.fadeDurationSeconds ?? defaultFadeDurationSeconds
+  );
+  const inlineCueMixOutSec = Math.max(
+    4,
+    Math.floor(cueSpec?.mixOutAtSeconds ?? Math.max(4, outgoingMaxSeconds - inlineCueFadeSec))
+  );
+  const inlineCueSettings = useMemo(
+    () => ({
+      ...DEFAULT_CROSSFADE_SETTINGS,
+      enabled: true,
+      curve: crossfadeCurve,
+      durationSeconds: inlineCueFadeSec,
+      onAutoAdvance: true,
+      onManualSkip: true,
+    }),
+    [crossfadeCurve, inlineCueFadeSec]
+  );
+
+  const inlineDeckTarget: DualDeckTarget | null = useMemo(() => {
+    if (!cuePreviewActive || !outgoing || !incoming || !cueSpec) return null;
+    if (cueDeckMode === 'outgoing') {
+      return {
+        track: outgoing,
+        itemKey: `inline-cue-out-${outgoing.queueItemId}-${cueNonce}`,
+        trigger: 'manual',
+        resumeTime: Math.max(0, inlineCueMixOutSec - 4),
+      };
+    }
+    return {
+      track: incoming,
+      itemKey: `inline-cue-in-${incoming.queueItemId}-${cueNonce}`,
+      trigger: 'auto',
+      resumeTime: Math.max(0, cueSpec.nextStartAtSeconds ?? 0),
+      fadeDurationSeconds: inlineCueFadeSec,
+    };
+  }, [
+    cuePreviewActive,
+    outgoing,
+    incoming,
+    cueSpec,
+    cueDeckMode,
+    cueNonce,
+    inlineCueMixOutSec,
+    inlineCueFadeSec,
+  ]);
+
+  const handleInlineCueTimeUpdate = useCallback(
+    (curr: number, dur: number) => {
+      setCueTime(curr);
+      if (!cuePreviewActive || cueDeckMode !== 'outgoing' || !incoming || !cueSpec) return;
+      if (cueAutoFiredRef.current === cueNonce) return;
+
+      const decision = evaluateOutgoingCrossfadeTrigger({
+        currentTime: curr,
+        duration: dur,
+        settings: inlineCueSettings,
+        sessionPaused: false,
+        mix: {
+          ...cueSpec,
+          mixOutAtSeconds: inlineCueMixOutSec,
+          fadeDurationSeconds: inlineCueFadeSec,
+        },
+        nextQueueItemId: incoming.queueItemId,
+      });
+
+      if (decision.shouldTrigger) {
+        cueAutoFiredRef.current = cueNonce;
+        setCueDeckMode('incoming');
+      }
+    },
+    [
+      cuePreviewActive,
+      cueDeckMode,
+      incoming,
+      cueSpec,
+      cueNonce,
+      inlineCueSettings,
+      inlineCueMixOutSec,
+      inlineCueFadeSec,
+    ]
   );
 
   if (!open || !outgoing || !incoming) return null;
@@ -467,12 +594,30 @@ export function MashupTransitionModal({
   });
 
   const extraLaptopOutputs = audioDevices.filter((d) => !d.canRouteSinkId);
+  const selectedCueDeviceLabel =
+    routableBrowserDevices.find((d) => d.id === cueDeviceId)?.label ||
+    'Selected Headphones';
+
+  const startInlineHeadphoneCue = () => {
+    const nextMix = buildHeadphonePreviewPayload();
+    setCueSpec(nextMix);
+    cueAutoFiredRef.current = null;
+    setCueDeckMode('outgoing');
+    setCueCrossfading(false);
+    setCueNonce((n) => n + 1);
+    setCuePreviewActive(true);
+    setCuePlaying(true);
+    onInlineCueStateChange(true);
+  };
 
   return (
     <div
       className="fixed inset-0 z-[95] bg-black/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) {
+          stopInlineCue();
+          onClose();
+        }
       }}
     >
       <div className="w-full max-w-4xl rounded-2xl border border-white/15 bg-[#090b12] shadow-[0_28px_90px_rgba(0,0,0,0.9)] overflow-hidden text-zinc-100">
@@ -518,7 +663,10 @@ export function MashupTransitionModal({
 
             <button
               type="button"
-              onClick={onClose}
+              onClick={() => {
+                stopInlineCue();
+                onClose();
+              }}
               aria-label="Close Mashup editor"
               className="p-1.5 rounded-full text-zinc-400 hover:text-white hover:bg-white/10 cursor-pointer"
             >
@@ -1029,11 +1177,135 @@ export function MashupTransitionModal({
             </div>
           </div>
 
+          {/* Inline Headphone Cue Preview Player (plays directly inside this overlay) */}
+          {cuePreviewActive && inlineDeckTarget && (
+            <div className="rounded-xl border border-teal-400/35 bg-gradient-to-r from-teal-950/35 via-[#0b1018] to-emerald-950/35 p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider border ${
+                      cueCrossfading
+                        ? 'bg-sky-500/25 border-sky-400/50 text-sky-100 animate-pulse'
+                        : cueDeckMode === 'outgoing'
+                          ? 'bg-rose-500/20 border-rose-400/45 text-rose-200'
+                          : 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200'
+                    }`}
+                  >
+                    <Headphones className="w-3 h-3" />
+                    <span>
+                      {cueCrossfading
+                        ? `Crossfading (${inlineCueFadeSec}s)`
+                        : cueDeckMode === 'outgoing'
+                          ? `Deck 1 • ${formatDuration(cueTime)} -> Fade at ${formatDuration(inlineCueMixOutSec)}`
+                          : `Deck 2 Dropped • ${formatDuration(cueTime)}`}
+                    </span>
+                  </span>
+
+                  <span className="text-[11px] text-zinc-300 truncate">
+                    {supportsPreferredSinkId && cueDeviceId
+                      ? `Routed to ${selectedCueDeviceLabel}`
+                      : 'Main AUX muted during inline preview'}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={onToggleCueMute}
+                    aria-label={cueMuted ? 'Unmute cue preview' : 'Mute cue preview'}
+                    className="text-emerald-300 hover:text-emerald-200 cursor-pointer"
+                  >
+                    <Volume2 className="w-3.5 h-3.5" />
+                  </button>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={cueMuted ? 0 : cueVolume}
+                    onChange={(e) => onCueVolumeChange(Number(e.target.value))}
+                    aria-label="Inline headphone cue volume"
+                    className="w-16 h-1 accent-emerald-400 cursor-pointer"
+                  />
+                  <span className="text-[10px] font-mono text-zinc-300 w-7 text-right tabular-nums">
+                    {cueMuted ? 0 : cueVolume}%
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+                <div className="relative w-full sm:w-48 h-28 rounded-xl overflow-hidden border border-white/15 bg-black shrink-0">
+                  <DualDeckPlayer
+                    target={inlineDeckTarget}
+                    nextTrack={cueDeckMode === 'outgoing' ? incoming : null}
+                    nextTrackStartSeconds={cueSpec?.nextStartAtSeconds ?? 0}
+                    active
+                    isPlaying={cuePlaying}
+                    volume={cueVolume}
+                    muted={cueMuted}
+                    mediaView="video"
+                    captionsEnabled={false}
+                    crossfade={inlineCueSettings}
+                    crossfadeSessionPaused={false}
+                    pureArtwork
+                    onTimeUpdate={handleInlineCueTimeUpdate}
+                    onPlayStateChange={setCuePlaying}
+                    onEnded={() => setCuePlaying(false)}
+                    onCrossfadeStateChange={setCueCrossfading}
+                  />
+                </div>
+
+                <div className="flex-1 min-w-0 flex flex-col justify-between gap-2">
+                  <div className="text-[11px] text-zinc-300 space-y-1">
+                    <div className="truncate">
+                      <span className="text-rose-300 font-semibold">Deck 1:</span> {outgoing.title} @{' '}
+                      <span className="font-mono">{formatDuration(inlineCueMixOutSec)}</span>
+                    </div>
+                    <div className="truncate">
+                      <span className="text-emerald-300 font-semibold">Deck 2:</span> {incoming.title} @{' '}
+                      <span className="font-mono">
+                        {formatDuration(cueSpec?.nextStartAtSeconds ?? 0)}
+                      </span>{' '}
+                      • <span className="text-sky-300">{inlineCueFadeSec}s blend</span>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setCuePlaying((p) => !p)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer"
+                    >
+                      {cuePlaying ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                      <span>{cuePlaying ? 'Pause' : 'Resume'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={startInlineHeadphoneCue}
+                      className="inline-flex items-center gap-1 rounded-lg bg-teal-500/20 hover:bg-teal-500/30 border border-teal-400/40 px-2.5 py-1 text-[11px] font-semibold text-teal-100 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>Replay 4s</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={stopInlineCue}
+                      className="inline-flex items-center gap-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/35 px-2.5 py-1 text-[11px] font-semibold text-rose-200 cursor-pointer"
+                    >
+                      <Square className="w-3 h-3 fill-current" />
+                      <span>Stop Preview</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Footer Buttons */}
           <div className="flex flex-wrap items-center gap-2 pt-0.5">
             <button
               type="button"
               onClick={() => {
+                stopInlineCue();
                 onSave(outgoing.queueItemId, undefined);
                 onClose();
               }}
@@ -1046,14 +1318,12 @@ export function MashupTransitionModal({
             <div className="ml-auto flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() =>
-                  onTestInHeadphones(outgoing.queueItemId, buildHeadphonePreviewPayload())
-                }
-                title="Preview this mashup in a separate Headphone Cue window without interrupting Main AUX"
+                onClick={startInlineHeadphoneCue}
+                title="Audition this mashup inline right inside this overlay"
                 className="inline-flex items-center gap-1.5 rounded-xl bg-teal-500/20 hover:bg-teal-500/30 border border-teal-400/45 px-3 py-2 text-xs font-semibold text-teal-100 cursor-pointer"
               >
                 <Headphones className="w-3.5 h-3.5" />
-                <span>Test in Headphones</span>
+                <span>{cuePreviewActive ? 'Replay in Headphones' : 'Test in Headphones'}</span>
               </button>
 
               {canPreviewLive && (
@@ -1062,6 +1332,7 @@ export function MashupTransitionModal({
                   onClick={() => {
                     const payload = buildPayload();
                     if (payload) {
+                      stopInlineCue();
                       onSaveAndTest(outgoing.queueItemId, payload);
                       onClose();
                     }
@@ -1076,6 +1347,7 @@ export function MashupTransitionModal({
               <button
                 type="button"
                 onClick={() => {
+                  stopInlineCue();
                   onSave(outgoing.queueItemId, buildPayload());
                   onClose();
                 }}

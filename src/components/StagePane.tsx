@@ -58,7 +58,6 @@ interface StagePaneProps {
   repeatMode: RepeatMode;
   queueEnded: boolean;
   playerError: string | null;
-  supportsDocumentPip: boolean;
   crossfade: CrossfadeSettings;
   crossfadeSessionPaused: boolean;
   isCrossfading: boolean;
@@ -94,8 +93,6 @@ interface StagePaneProps {
   onToggleQrOverlay: () => void;
   onQrOverlayLayoutChange?: (layout: QrOverlayLayout) => void;
   onToggleQueueOverlay?: () => void;
-  onOpenAudioDevices?: () => void;
-  audioDevicesCount?: number;
   onOpenQrPopoutWindow: () => void;
   onToggleExternalFullscreen?: () => void;
 }
@@ -119,7 +116,6 @@ export function StagePane({
   repeatMode,
   queueEnded,
   playerError,
-  supportsDocumentPip,
   crossfade,
   crossfadeSessionPaused,
   isCrossfading,
@@ -155,8 +151,6 @@ export function StagePane({
   onToggleQrOverlay,
   onQrOverlayLayoutChange,
   onToggleQueueOverlay,
-  onOpenAudioDevices,
-  audioDevicesCount = 0,
   onOpenQrPopoutWindow,
   onToggleExternalFullscreen,
 }: StagePaneProps) {
@@ -182,194 +176,203 @@ export function StagePane({
         />
       )}
 
-      {/* Top Stage Controls: Media Mode (Video vs Picture) & Display Targets */}
-      <div className="relative z-10 px-4 pt-3.5 pb-3 border-b border-white/[0.07] flex flex-wrap items-center justify-between gap-2.5 shrink-0 bg-black/25 backdrop-blur-md">
-        {/* 3 Stage Views: Video / Picture / Lyrics Presentation + Default Caption Overlay */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          <div className="inline-flex items-center p-1 rounded-xl bg-white/[0.05] border border-white/[0.08]">
+      {/* Top Stage Controls: Row 1 (Media & Display), Row 2 (Mix & Audience Overlays) */}
+      <div className="relative z-10 px-4 pt-3 pb-2.5 border-b border-white/[0.07] flex flex-col gap-2 shrink-0 bg-black/25 backdrop-blur-md">
+        {/* Row 1: Media View + Captions (Left) | Display Target (Right) */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="inline-flex items-center p-1 rounded-xl bg-white/[0.05] border border-white/[0.08]">
+              <button
+                type="button"
+                onClick={() => onMediaViewChange('video')}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition cursor-pointer ${
+                  mediaView === 'video'
+                    ? 'bg-rose-500 text-white shadow-sm'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <Film className="w-3.5 h-3.5" />
+                <span>Video</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onMediaViewChange('picture')}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition cursor-pointer ${
+                  mediaView === 'picture'
+                    ? 'bg-rose-500 text-white shadow-sm'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <ImageIcon className="w-3.5 h-3.5" />
+                <span>Picture</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onMediaViewChange('lyrics')}
+                title="Full stage lyric presentation"
+                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition cursor-pointer ${
+                  mediaView === 'lyrics'
+                    ? 'bg-rose-500 text-white shadow-sm'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <Subtitles className="w-3.5 h-3.5" />
+                <span>Lyrics</span>
+                {hasLyrics && (
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      mediaView === 'lyrics'
+                        ? 'bg-white'
+                        : lyricsSynced
+                          ? 'bg-emerald-400'
+                          : 'bg-rose-300'
+                    }`}
+                  />
+                )}
+              </button>
+            </div>
+
             <button
               type="button"
-              onClick={() => onMediaViewChange('video')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
-                mediaView === 'video'
-                  ? 'bg-rose-500 text-white shadow-sm'
-                  : 'text-zinc-400 hover:text-zinc-200'
+              onClick={onToggleCaptions}
+              title={
+                captionsEnabled
+                  ? lyricsLoading
+                    ? 'Checking YouTube for captions/lyrics...'
+                    : hasLyrics
+                      ? 'Caption / lyric overlay ON (click to hide over Video/Picture)'
+                      : 'Captions ON — will appear automatically when a track has YouTube lyrics'
+                  : 'Turn ON automatic YouTube caption/lyric overlay'
+              }
+              className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium border transition cursor-pointer ${
+                captionsEnabled
+                  ? hasLyrics
+                    ? 'bg-rose-500/20 border-rose-400/45 text-rose-100'
+                    : 'bg-white/[0.08] border-white/20 text-zinc-200'
+                  : 'bg-white/[0.03] hover:bg-white/[0.07] border-white/10 text-zinc-500 hover:text-zinc-300'
               }`}
             >
-              <Film className="w-3.5 h-3.5" />
-              <span>Video</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onMediaViewChange('picture')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
-                mediaView === 'picture'
-                  ? 'bg-rose-500 text-white shadow-sm'
-                  : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              <ImageIcon className="w-3.5 h-3.5" />
-              <span>Picture</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onMediaViewChange('lyrics')}
-              title="Full stage lyric presentation"
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
-                mediaView === 'lyrics'
-                  ? 'bg-rose-500 text-white shadow-sm'
-                  : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              <Subtitles className="w-3.5 h-3.5" />
-              <span>Lyrics</span>
-              {hasLyrics && (
+              <Subtitles
+                className={`w-3.5 h-3.5 ${
+                  captionsEnabled
+                    ? hasLyrics
+                      ? 'text-rose-400'
+                      : 'text-zinc-300'
+                    : 'text-zinc-500'
+                }`}
+              />
+              <span className="hidden sm:inline">Captions</span>
+              {captionsEnabled && (
                 <span
-                  className={`w-1.5 h-1.5 rounded-full ${
-                    mediaView === 'lyrics'
-                      ? 'bg-white'
-                      : lyricsSynced
-                        ? 'bg-emerald-400'
-                        : 'bg-rose-300'
+                  className={`text-[10px] font-bold uppercase ${
+                    hasLyrics ? 'text-emerald-300' : 'text-zinc-400'
                   }`}
-                />
+                >
+                  On
+                </span>
               )}
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={onToggleCaptions}
-            title={
-              captionsEnabled
-                ? lyricsLoading
-                  ? 'Checking YouTube for captions/lyrics...'
-                  : hasLyrics
-                    ? 'Caption / lyric overlay ON (click to hide over Video/Picture)'
-                    : 'Captions ON — will appear automatically when a track has YouTube lyrics'
-                : 'Turn ON automatic YouTube caption/lyric overlay'
-            }
-            className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-medium border transition cursor-pointer ${
-              captionsEnabled
-                ? hasLyrics
-                  ? 'bg-rose-500/20 border-rose-400/45 text-rose-100'
-                  : 'bg-white/[0.08] border-white/20 text-zinc-200'
-                : 'bg-white/[0.03] hover:bg-white/[0.07] border-white/10 text-zinc-500 hover:text-zinc-300'
-            }`}
-          >
-            <Subtitles
-              className={`w-3.5 h-3.5 ${
-                captionsEnabled
-                  ? hasLyrics
-                    ? 'text-rose-400'
-                    : 'text-zinc-300'
-                  : 'text-zinc-500'
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => onDisplayTargetChange('stage')}
+              title="Show inside main split-screen stage"
+              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium border transition cursor-pointer ${
+                displayTarget === 'stage'
+                  ? 'bg-white/15 border-white/25 text-white'
+                  : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-zinc-300'
               }`}
-            />
-            <span className="hidden sm:inline">Captions</span>
-            {captionsEnabled && (
-              <span
-                className={`text-[10px] font-bold uppercase ${
-                  hasLyrics ? 'text-emerald-300' : 'text-zinc-400'
-                }`}
-              >
-                On
-              </span>
-            )}
-          </button>
-        </div>
+            >
+              <Layers className="w-3.5 h-3.5 text-rose-400" />
+              <span>Split Stage</span>
+            </button>
 
-        {/* Display Modes: Split-Screen Stage, Floating Pop-Out, OS PiP, Dedicated Display */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => onDisplayTargetChange('stage')}
-            title="Show inside main split-screen stage"
-            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium border transition cursor-pointer ${
-              displayTarget === 'stage'
-                ? 'bg-white/15 border-white/25 text-white'
-                : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-zinc-300'
-            }`}
-          >
-            <Layers className="w-3.5 h-3.5 text-rose-400" />
-            <span>Split Stage</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() =>
-              onDisplayTargetChange(displayTarget === 'popout' ? 'stage' : 'popout')
-            }
-            title="Pop out video/picture into a floating draggable mini-player (no reload)"
-            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium border transition cursor-pointer ${
-              displayTarget === 'popout'
-                ? 'bg-rose-500/20 border-rose-400/40 text-rose-200'
-                : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-zinc-300'
-            }`}
-          >
-            <PictureInPicture2 className="w-3.5 h-3.5 text-rose-400" />
-            <span>Pop Out</span>
-          </button>
-
-          {supportsDocumentPip && (
             <button
               type="button"
               onClick={() =>
-                onDisplayTargetChange(displayTarget === 'pip' ? 'stage' : 'pip')
+                onDisplayTargetChange(displayTarget === 'popout' ? 'stage' : 'popout')
               }
-              title="Pop out into an always-on-top OS Picture-in-Picture window"
+              title="Pop out video/picture into a floating draggable mini-player (no reload)"
               className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium border transition cursor-pointer ${
-                displayTarget === 'pip'
+                displayTarget === 'popout'
                   ? 'bg-rose-500/20 border-rose-400/40 text-rose-200'
                   : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-zinc-300'
               }`}
             >
-              <ExternalLink className="w-3.5 h-3.5 text-amber-400" />
-              <span>OS Window</span>
+              <PictureInPicture2 className="w-3.5 h-3.5 text-rose-400" />
+              <span>Pop Out</span>
             </button>
-          )}
 
-          <button
-            type="button"
-            onClick={() =>
-              onDisplayTargetChange(
-                displayTarget === 'dedicated' ? 'stage' : 'dedicated'
-              )
-            }
-            title="Open a Dedicated Display window for a second screen or detached view"
-            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium border transition cursor-pointer ${
-              displayTarget === 'dedicated'
-                ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200'
-                : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-zinc-300'
-            }`}
-          >
-            <Monitor className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Dedicated Display</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenCrossfade}
-            title="Configure Crossfade curve, duration, and triggers"
-            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium border transition cursor-pointer ${
-              crossfade.enabled && !crossfadeSessionPaused
-                ? isCrossfading
-                  ? 'bg-sky-500/30 border-sky-400 text-sky-100 animate-pulse'
-                  : 'bg-sky-500/20 border-sky-400/40 text-sky-200'
-                : crossfade.enabled && crossfadeSessionPaused
-                  ? 'bg-amber-500/15 border-amber-400/35 text-amber-200'
+            <button
+              type="button"
+              onClick={() =>
+                onDisplayTargetChange(
+                  displayTarget === 'dedicated' ? 'stage' : 'dedicated'
+                )
+              }
+              title="Open a Dedicated Display window for a second screen or detached view"
+              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium border transition cursor-pointer ${
+                displayTarget === 'dedicated'
+                  ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200'
                   : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-zinc-300'
-            }`}
-          >
-            <AudioWaveform className="w-3.5 h-3.5 text-sky-400" />
-            <span>
-              {crossfade.enabled
-                ? crossfadeSessionPaused
-                  ? 'Crossfade Paused'
-                  : `Crossfade ${crossfade.durationSeconds}s`
-                : 'Crossfade'}
-            </span>
-          </button>
+              }`}
+            >
+              <Monitor className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Dedicated Display</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Row 2: Mix & Audience Overlays */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/[0.06]">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={onOpenCrossfade}
+              title="Configure Crossfade curve, duration, and triggers"
+              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium border transition cursor-pointer ${
+                crossfade.enabled && !crossfadeSessionPaused
+                  ? isCrossfading
+                    ? 'bg-sky-500/30 border-sky-400 text-sky-100 animate-pulse'
+                    : 'bg-sky-500/20 border-sky-400/40 text-sky-200'
+                  : crossfade.enabled && crossfadeSessionPaused
+                    ? 'bg-amber-500/15 border-amber-400/35 text-amber-200'
+                    : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-zinc-300'
+              }`}
+            >
+              <AudioWaveform className="w-3.5 h-3.5 text-sky-400" />
+              <span>
+                {crossfade.enabled
+                  ? crossfadeSessionPaused
+                    ? 'Crossfade Paused'
+                    : `Crossfade ${crossfade.durationSeconds}s`
+                  : 'Crossfade'}
+              </span>
+            </button>
+
+            {onToggleQueueOverlay && (
+              <button
+                type="button"
+                onClick={onToggleQueueOverlay}
+                title={
+                  queueOverlayVisible
+                    ? 'Hide upcoming queue from display'
+                    : 'Show upcoming songs in bottom-right of display'
+                }
+                aria-pressed={queueOverlayVisible}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium border transition cursor-pointer ${
+                  queueOverlayVisible
+                    ? 'bg-rose-500/20 border-rose-400/45 text-rose-100'
+                    : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-zinc-300'
+                }`}
+              >
+                <ListMusic className="w-3.5 h-3.5 text-rose-400" />
+                <span>{queueOverlayVisible ? 'Hide Queue' : 'Show Queue'}</span>
+              </button>
+            )}
+          </div>
 
           <div className="inline-flex items-center rounded-lg border border-white/10 bg-white/[0.03] p-0.5 gap-0.5">
             <button
@@ -423,41 +426,6 @@ export function StagePane({
               </>
             )}
           </div>
-
-          {onToggleQueueOverlay && (
-            <button
-              type="button"
-              onClick={onToggleQueueOverlay}
-              title={
-                queueOverlayVisible
-                  ? 'Hide upcoming queue from display'
-                  : 'Show upcoming songs in bottom-right of display'
-              }
-              aria-pressed={queueOverlayVisible}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium border transition cursor-pointer ${
-                queueOverlayVisible
-                  ? 'bg-rose-500/20 border-rose-400/45 text-rose-100'
-                  : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-zinc-300'
-              }`}
-            >
-              <ListMusic className="w-3.5 h-3.5 text-rose-400" />
-              <span>{queueOverlayVisible ? 'Hide Queue' : 'Show Queue'}</span>
-            </button>
-          )}
-
-          {onOpenAudioDevices && (
-            <button
-              type="button"
-              onClick={onOpenAudioDevices}
-              title="Detect laptop audio devices & route Main AUX vs Headphone Cue"
-              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] text-zinc-300 transition cursor-pointer"
-            >
-              <Headphones className="w-3.5 h-3.5 text-emerald-400" />
-              <span>
-                Audio{audioDevicesCount > 0 ? ` (${audioDevicesCount})` : ''}
-              </span>
-            </button>
-          )}
         </div>
       </div>
 
