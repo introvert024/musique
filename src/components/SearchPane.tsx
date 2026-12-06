@@ -7,11 +7,16 @@ import {
   ListPlus,
   Loader2,
   Music2,
+  RefreshCw,
   Search,
   Sparkles,
   X,
 } from 'lucide-react';
-import type { GoogleUserProfile, Track } from '../../shared/types.js';
+import type {
+  GoogleUserProfile,
+  RecommendationsResponse,
+  Track,
+} from '../../shared/types.js';
 import {
   fetchSuggestions,
   resolveBatchLines,
@@ -25,6 +30,10 @@ interface SearchPaneProps {
   recentSearches: string[];
   googleUser: GoogleUserProfile | null;
   googleClientId: string;
+  recommendations: Track[];
+  recommendationReason: RecommendationsResponse['reason'] | null;
+  recommendationsLoading: boolean;
+  onRefreshRecommendations: () => void;
   onOpenGoogleAuth: () => void;
   onGoogleSignedIn: (user: GoogleUserProfile) => void;
   onRecordSearch: (query: string) => void;
@@ -49,6 +58,10 @@ export function SearchPane({
   recentSearches,
   googleUser,
   googleClientId,
+  recommendations,
+  recommendationReason,
+  recommendationsLoading,
+  onRefreshRecommendations,
   onOpenGoogleAuth,
   onGoogleSignedIn,
   onRecordSearch,
@@ -163,7 +176,12 @@ export function SearchPane({
     }
   }, []);
 
-  const activeTrackPool = tab === 'playlists' ? playlistTracks : results;
+  const activeTrackPool =
+    tab === 'playlists'
+      ? playlistTracks
+      : results.length > 0
+        ? results
+        : recommendations;
   const canMultiSelect =
     (tab === 'music' || tab === 'video' || tab === 'playlists') &&
     activeTrackPool.length > 0;
@@ -532,6 +550,89 @@ export function SearchPane({
                     </div>
                   </div>
                 )}
+
+                {/* Personalized YouTube recommendations below Recent Searches */}
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                        Recommended For You
+                      </p>
+                      <p className="text-[11px] text-zinc-500 truncate">
+                        {recommendationReason === 'account-likes'
+                          ? googleUser
+                            ? `Based on ${googleUser.name.split(' ')[0]}'s YouTube likes & mixes`
+                            : 'Based on your YouTube likes & mixes'
+                          : recommendationReason === 'account-activity'
+                            ? 'Based on your mixes & recent searches'
+                            : 'Suggested from YouTube Music'}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {!googleUser && (
+                        <button
+                          type="button"
+                          onClick={onOpenGoogleAuth}
+                          className="rounded-lg bg-white/[0.05] hover:bg-white/[0.11] border border-white/10 px-2 py-1 text-[11px] text-zinc-300 transition cursor-pointer"
+                        >
+                          Sign in for likes
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={onRefreshRecommendations}
+                        disabled={recommendationsLoading}
+                        title="Refresh recommendations"
+                        aria-label="Refresh recommendations"
+                        className="inline-flex items-center justify-center rounded-lg bg-white/[0.05] hover:bg-white/[0.11] border border-white/10 p-1.5 text-zinc-300 disabled:opacity-50 transition cursor-pointer"
+                      >
+                        <RefreshCw
+                          className={`w-3.5 h-3.5 ${
+                            recommendationsLoading ? 'animate-spin' : ''
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  </div>
+
+                  {recommendationsLoading && recommendations.length === 0 ? (
+                    <div className="space-y-1.5">
+                      {Array.from({ length: 4 }).map((_, i) => (
+                        <div
+                          key={i}
+                          className="h-14 rounded-xl bg-white/[0.04] animate-pulse"
+                        />
+                      ))}
+                    </div>
+                  ) : recommendations.length > 0 ? (
+                    <div className="space-y-1.5">
+                      {recommendations.map((track) => (
+                        <TrackResultRow
+                          key={`rec-${track.videoId}`}
+                          track={track}
+                          multiSelect={multiSelect}
+                          isSelected={selectedIds.has(track.videoId)}
+                          canPreview={tab === 'video'}
+                          isPreviewing={tab === 'video' && previewVideoId === track.videoId}
+                          onToggleSelect={toggleSelectTrack}
+                          onTogglePreview={(t) =>
+                            setPreviewVideoId((cur) => (cur === t.videoId ? null : t.videoId))
+                          }
+                          onPlayNow={(t) => {
+                            setPreviewVideoId(null);
+                            onPlayNow(t);
+                          }}
+                          onPlayNext={onPlayNext}
+                          onAddToQueue={onAddToQueue}
+                        />
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-zinc-500 py-2">
+                      Play a track or click refresh to load personalized YouTube suggestions.
+                    </p>
+                  )}
+                </div>
 
                 <div>
                   <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 mb-2">

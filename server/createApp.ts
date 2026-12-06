@@ -171,6 +171,37 @@ export function createApp() {
     }
   });
 
+  app.post('/api/recommendations', async (req, res) => {
+    const seedVideoIds = Array.isArray(req.body?.seedVideoIds)
+      ? req.body.seedVideoIds.filter((x: unknown): x is string => typeof x === 'string')
+      : [];
+    const seedQueries = Array.isArray(req.body?.seedQueries)
+      ? req.body.seedQueries.filter((x: unknown): x is string => typeof x === 'string')
+      : [];
+    const excludeVideoIds = Array.isArray(req.body?.excludeVideoIds)
+      ? req.body.excludeVideoIds.filter((x: unknown): x is string => typeof x === 'string')
+      : [];
+    const hasAccountLikes = Boolean(req.body?.hasAccountLikes);
+
+    try {
+      const data = await youtubeService.getRecommendations({
+        seedVideoIds,
+        seedQueries,
+        excludeVideoIds,
+        hasAccountLikes,
+      });
+      metric('youtube.recommendations', 1, {
+        reason: data.reason,
+        outcome: data.tracks.length > 0 ? 'hit' : 'empty',
+      });
+      res.json(data);
+    } catch (err) {
+      metric('youtube.recommendations', 1, { outcome: 'error' });
+      const message = err instanceof Error ? err.message : 'Recommendations lookup failed';
+      res.status(500).json({ error: message });
+    }
+  });
+
   // --- Link Phone (strict append-only guest queue) ---
 
   app.post('/api/remote/sessions', async (_req, res) => {
@@ -190,7 +221,10 @@ export function createApp() {
         guestToken: typeof req.body?.guestToken === 'string' ? req.body.guestToken : '',
         nowPlayingTitle: req.body?.nowPlayingTitle,
         nowPlayingArtist: req.body?.nowPlayingArtist,
+        nowPlaying: req.body?.nowPlaying,
         queueLength: req.body?.queueLength,
+        repeatMode: req.body?.repeatMode,
+        upNext: req.body?.upNext,
       });
       res.json(ensured);
     } catch (err) {
@@ -207,7 +241,10 @@ export function createApp() {
         {
           nowPlayingTitle: req.body?.nowPlayingTitle,
           nowPlayingArtist: req.body?.nowPlayingArtist,
+          nowPlaying: req.body?.nowPlaying,
           queueLength: req.body?.queueLength,
+          repeatMode: req.body?.repeatMode,
+          upNext: req.body?.upNext,
         }
       );
       res.json(status);

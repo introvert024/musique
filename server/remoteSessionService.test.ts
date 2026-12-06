@@ -129,4 +129,65 @@ describe('RemoteSessionService capability-scoped phone link', () => {
       })
     ).rejects.toMatchObject({ statusCode: 403 });
   });
+
+  it('syncs sanitized Now Playing and Up Next queue snapshots to phone guests and clears stale items', async () => {
+    const svc = new RemoteSessionService(createMemoryStore());
+    const creds = await svc.createSession();
+
+    await svc.updateHeartbeat(creds.sessionId, creds.hostToken, {
+      nowPlayingTitle: VALID_TRACK.title,
+      nowPlayingArtist: VALID_TRACK.artist,
+      nowPlaying: {
+        ...VALID_TRACK,
+        queueItemId: 'qi-1',
+        elapsedSeconds: 45,
+        isPlaying: true,
+      },
+      queueLength: 2,
+      repeatMode: 'all',
+      upNext: [
+        {
+          queueItemId: 'qi-2',
+          videoId: 'MfO6EYbVBFw',
+          title: 'Instant Crush',
+          artist: 'Daft Punk',
+          durationSeconds: 337,
+          durationText: '5:37',
+          thumbnailUrl: 'javascript:alert(1)',
+          addedBy: 'Alex',
+          remoteRequestId: 'req-alex-1',
+        },
+        {
+          queueItemId: 'bad',
+          videoId: 'not-valid',
+          title: 'Should skip',
+        },
+      ],
+    });
+
+    const guestView = await svc.getGuestStatus(creds.sessionId, creds.guestToken);
+    expect(guestView.nowPlaying?.title).toBe('Never Gonna Give You Up');
+    expect(guestView.nowPlaying?.elapsedSeconds).toBe(45);
+    expect(guestView.repeatMode).toBe('all');
+    expect(guestView.upNext).toHaveLength(1);
+    expect(guestView.upNext?.[0]).toMatchObject({
+      queueItemId: 'qi-2',
+      videoId: 'MfO6EYbVBFw',
+      addedBy: 'Alex',
+      remoteRequestId: 'req-alex-1',
+      thumbnailUrl: 'https://i.ytimg.com/vi/MfO6EYbVBFw/hqdefault.jpg',
+    });
+
+    await svc.updateHeartbeat(creds.sessionId, creds.hostToken, {
+      nowPlaying: null,
+      queueLength: 0,
+      repeatMode: 'off',
+      upNext: [],
+    });
+
+    const clearedView = await svc.getGuestStatus(creds.sessionId, creds.guestToken);
+    expect(clearedView.nowPlaying).toBeUndefined();
+    expect(clearedView.upNext).toEqual([]);
+    expect(clearedView.queueLength).toBe(0);
+  });
 });

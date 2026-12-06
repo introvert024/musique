@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
+  Clock3,
   Disc3,
   Eye,
   EyeOff,
   Film,
   Link2,
+  ListMusic,
   Loader2,
   Music,
   Music2,
@@ -16,7 +18,11 @@ import {
   User,
   X,
 } from 'lucide-react';
-import type { RemoteSessionStatus, Track } from '../../shared/types.js';
+import type {
+  RemoteQueuePreviewItem,
+  RemoteSessionStatus,
+  Track,
+} from '../../shared/types.js';
 import { parseYouTubeInput } from '../../shared/url.js';
 import {
   ApiRequestError,
@@ -28,13 +34,48 @@ import {
 } from '../utils/api.js';
 import { MutedVideoPreview } from './MutedVideoPreview.js';
 
-type PhoneTab = 'music' | 'video' | 'link';
+type PhoneTab = 'music' | 'video' | 'link' | 'queue';
 
 interface AddedReceipt {
+  requestId?: string;
   videoId: string;
   title: string;
   artist: string;
   addedAt: number;
+}
+
+function formatWaitEta(seconds: number): string {
+  if (seconds <= 10) return 'Next up';
+  if (seconds < 60) return '< 1m';
+  const totalMinutes = Math.round(seconds / 60);
+  if (totalMinutes < 60) return `~${totalMinutes}m`;
+  const hrs = Math.floor(totalMinutes / 60);
+  const mins = totalMinutes % 60;
+  return mins > 0 ? `~${hrs}h ${mins}m` : `~${hrs}h`;
+}
+
+function receiptStorageKey(sessionId: string): string {
+  return `musique.phoneReceipts.v1.${sessionId || 'default'}`;
+}
+
+function loadSavedReceipts(sessionId: string): AddedReceipt[] {
+  try {
+    const raw = localStorage.getItem(receiptStorageKey(sessionId));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (r): r is AddedReceipt =>
+          Boolean(r) &&
+          typeof r.videoId === 'string' &&
+          typeof r.title === 'string' &&
+          typeof r.addedAt === 'number'
+      )
+      .slice(0, 40);
+  } catch {
+    return [];
+  }
 }
 
 export function PhoneGuestView() {
@@ -75,9 +116,12 @@ export function PhoneGuestView() {
 
   const [submittingId, setSubmittingId] = useState<string | null>(null);
   const [justAddedIds, setJustAddedIds] = useState<Set<string>>(new Set());
-  const [addedReceipts, setAddedReceipts] = useState<AddedReceipt[]>([]);
+  const [addedReceipts, setAddedReceipts] = useState<AddedReceipt[]>(() =>
+    loadSavedReceipts(sessionId)
+  );
   const [previewVideoId, setPreviewVideoId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [localNowMs, setLocalNowMs] = useState<number>(() => Date.now());
 
   const searchAbortRef = useRef<AbortController | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -96,7 +140,37 @@ export function PhoneGuestView() {
     }
   }, [guestName]);
 
-  // Poll host room heartbeat (strictly read-only status)
+  useEffect(() => {
+    if (!sessionId) return;
+    try {
+      localStorage.setItem(
+        receiptStorageKey(sessionId),
+        JSON.stringify(addedReceipts.slice(0, 40))
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }, [sessionId, addedReceipts]);
+
+  const refreshGuestStatus = useCallback(async () => {
+    if (!sessionId || !guestToken) return;
+    try {
+      const s = await fetchRemoteGuestStatus(sessionId, guestToken);
+      setStatus(s);
+      setStatusError(s.active ? null : 'Host disconnected this phone session.');
+    } catch (err) {
+      if (
+        err instanceof ApiRequestError &&
+        (err.status === 403 || err.status === 404 || err.status === 410)
+      ) {
+        setStatusError(err.message);
+      }
+    } finally {
+      setStatusLoading(false);
+    }
+  }, [sessionId, guestToken]);
+
+  // Poll host live queue & playback status (strictly read-only)
   useEffect(() => {
     if (!sessionId || !guestToken) {
       setStatusLoading(false);
@@ -106,32 +180,32 @@ export function PhoneGuestView() {
 
     let cancelled = false;
     const poll = async () => {
-      try {
-        const s = await fetchRemoteGuestStatus(sessionId, guestToken);
-        if (cancelled) return;
-        setStatus(s);
-        setStatusError(s.active ? null : 'Host disconnected this phone session.');
-      } catch (err) {
-        if (cancelled) return;
-        if (err instanceof ApiRequestError && (err.status === 403 || err.status === 404 || err.status === 410)) {
-          setStatusError(err.message);
-        }
-      } finally {
-        if (!cancelled) setStatusLoading(false);
-      }
+      if (cancelled) return;
+      await refreshGuestStatus();
     };
 
     void poll();
-    const timer = window.setInterval(() => void poll(), 5000);
+    const timer = window.setInterval(() => void poll(), 3000);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [sessionId, guestToken]);
+  }, [sessionId, guestToken, refreshGuestStatus]);
+
+  // Advance local elapsed clock softly while host is playing for smooth wait-time estimates
+  useEffect(() => {
+    if (!status?.nowPlaying?.isPlaying) return;
+    const timer = window.setInterval(() => setLocalNowMs(Date.now()), 5000);
+    return () => window.clearInterval(timer);
+  }, [status?.nowPlaying?.isPlaying]);
 
   // Autocomplete suggestions for search box
   useEffect(() => {
-    if (tab === 'link' || query.trim().length < 2 || parseYouTubeInput(query).isUrl) {
+    if (
+      (tab !== 'music' && tab !== 'video') ||
+      query.trim().length < 2 ||
+      parseYouTubeInput(query).isUrl
+    ) {
       setSuggestions([]);
       return;
     }
@@ -240,6 +314,7 @@ export function PhoneGuestView() {
 
       setAddedReceipts((prev) => [
         {
+          requestId,
           videoId: track.videoId,
           title: track.title,
           artist: track.artist,
@@ -248,6 +323,9 @@ export function PhoneGuestView() {
         ...prev,
       ]);
       showToast(`Added "${track.title}" to queue`);
+      window.setTimeout(() => {
+        void refreshGuestStatus();
+      }, 900);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Could not add song';
       if (err instanceof ApiRequestError && (err.status === 403 || err.status === 404 || err.status === 410)) {
@@ -261,6 +339,66 @@ export function PhoneGuestView() {
   };
 
   const isConnected = Boolean(status?.active && !statusError);
+
+  const myRequestIds = useMemo(
+    () =>
+      new Set(
+        addedReceipts
+          .map((r) => r.requestId)
+          .filter((id): id is string => Boolean(id))
+      ),
+    [addedReceipts]
+  );
+
+  const isMyQueueItem = useCallback(
+    (item: RemoteQueuePreviewItem | undefined | null): boolean => {
+      if (!item) return false;
+      if (item.remoteRequestId) {
+        return myRequestIds.has(item.remoteRequestId);
+      }
+      return addedReceipts.some((r) => r.videoId === item.videoId);
+    },
+    [myRequestIds, addedReceipts]
+  );
+
+  const upNextEntries = useMemo(() => {
+    const items = status?.upNext ?? [];
+    const nowPlaying = status?.nowPlaying;
+    let cumulativeSeconds: number | null = null;
+    if (nowPlaying && nowPlaying.durationSeconds > 0) {
+      const driftSeconds =
+        nowPlaying.isPlaying && status?.updatedAt
+          ? Math.max(0, Math.floor((localNowMs - status.updatedAt) / 1000))
+          : 0;
+      const elapsed = Math.min(
+        nowPlaying.durationSeconds,
+        (nowPlaying.elapsedSeconds ?? 0) + driftSeconds
+      );
+      cumulativeSeconds = Math.max(0, nowPlaying.durationSeconds - elapsed);
+    } else if (!nowPlaying && items.length > 0) {
+      cumulativeSeconds = 0;
+    }
+
+    return items.map((item, idx) => {
+      const waitSeconds = cumulativeSeconds;
+      if (cumulativeSeconds !== null) {
+        cumulativeSeconds =
+          item.durationSeconds > 0 ? cumulativeSeconds + item.durationSeconds : null;
+      }
+      return {
+        item,
+        position: idx + 1,
+        waitSeconds,
+        isMine: isMyQueueItem(item),
+      };
+    });
+  }, [status, localNowMs, isMyQueueItem]);
+
+  const myPlayingNow = isMyQueueItem(status?.nowPlaying);
+  const myUpcomingEntries = upNextEntries.filter((e) => e.isMine);
+  const firstMyUpcoming = myUpcomingEntries[0] ?? null;
+
+  const isAutocompleteEligible = tab === 'music' || tab === 'video';
 
   return (
     <div className="min-h-[100dvh] bg-[#09090f] text-zinc-100 flex flex-col">
@@ -298,22 +436,64 @@ export function PhoneGuestView() {
           </span>
         </div>
 
-        {/* Read-only Now Playing strip */}
-        {status?.nowPlayingTitle && isConnected && (
-          <div className="rounded-xl bg-white/[0.04] border border-white/[0.08] px-3 py-2 flex items-center gap-2 text-xs">
-            <Disc3 className="w-3.5 h-3.5 text-rose-400 animate-spin shrink-0 [animation-duration:6s]" />
-            <div className="min-w-0 flex-1 truncate">
-              <span className="text-zinc-400">Playing: </span>
-              <span className="font-medium text-white">{status.nowPlayingTitle}</span>
-              {status.nowPlayingArtist && (
-                <span className="text-zinc-400"> — {status.nowPlayingArtist}</span>
-              )}
+        {/* Read-only Now Playing + Next Up banner */}
+        {isConnected && (status?.nowPlaying || status?.nowPlayingTitle || upNextEntries.length > 0) && (
+          <button
+            type="button"
+            onClick={() => {
+              setPreviewVideoId(null);
+              setTab('queue');
+            }}
+            className="w-full text-left rounded-xl bg-white/[0.04] hover:bg-white/[0.07] border border-white/[0.08] px-3 py-2 space-y-1 transition cursor-pointer"
+          >
+            <div className="flex items-center gap-2 text-xs">
+              <Disc3
+                className={`w-3.5 h-3.5 text-rose-400 shrink-0 ${
+                  status?.nowPlaying?.isPlaying !== false
+                    ? 'animate-spin [animation-duration:6s]'
+                    : ''
+                }`}
+              />
+              <div className="min-w-0 flex-1 truncate">
+                <span className="text-zinc-400">
+                  {status?.nowPlaying?.isPlaying === false ? 'Paused: ' : 'Playing: '}
+                </span>
+                <span className="font-medium text-white">
+                  {status?.nowPlaying?.title || status?.nowPlayingTitle || 'Queue ready'}
+                </span>
+                {(status?.nowPlaying?.artist || status?.nowPlayingArtist) && (
+                  <span className="text-zinc-400">
+                    {' '}
+                    — {status?.nowPlaying?.artist || status?.nowPlayingArtist}
+                  </span>
+                )}
+              </div>
+              <span className="text-[11px] text-rose-300 font-medium shrink-0">
+                Queue ({upNextEntries.length}) →
+              </span>
             </div>
-          </div>
+
+            {myPlayingNow ? (
+              <div className="text-[11px] font-medium text-emerald-300 truncate">
+                ★ Your requested song is playing now!
+              </div>
+            ) : firstMyUpcoming ? (
+              <div className="text-[11px] font-medium text-emerald-300 truncate">
+                ★ Your song "{firstMyUpcoming.item.title}" is #{firstMyUpcoming.position} next
+                {firstMyUpcoming.waitSeconds !== null
+                  ? ` (${formatWaitEta(firstMyUpcoming.waitSeconds)})`
+                  : ''}
+              </div>
+            ) : upNextEntries.length > 0 ? (
+              <div className="text-[11px] text-zinc-400 truncate">
+                Up next: <span className="text-zinc-200">{upNextEntries[0].item.title}</span>
+              </div>
+            ) : null}
+          </button>
         )}
 
-        {/* Mode Tabs: YT Music / YouTube / Link */}
-        <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-black/50 border border-white/[0.08]">
+        {/* Mode Tabs: YT Music / YouTube / Link / Queue */}
+        <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-black/50 border border-white/[0.08]">
           <button
             type="button"
             onClick={() => {
@@ -323,12 +503,12 @@ export function PhoneGuestView() {
                 void executeSearch(query, 'music');
               }
             }}
-            className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-medium transition cursor-pointer ${
+            className={`flex items-center justify-center gap-1 rounded-lg py-2 text-xs font-medium transition cursor-pointer ${
               tab === 'music' ? 'bg-rose-500 text-white shadow' : 'text-zinc-400'
             }`}
           >
-            <Music2 className="w-3.5 h-3.5" />
-            <span>YT Music</span>
+            <Music2 className="w-3.5 h-3.5 shrink-0" />
+            <span>Music</span>
           </button>
           <button
             type="button"
@@ -339,12 +519,12 @@ export function PhoneGuestView() {
                 void executeSearch(query, 'video');
               }
             }}
-            className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-medium transition cursor-pointer ${
+            className={`flex items-center justify-center gap-1 rounded-lg py-2 text-xs font-medium transition cursor-pointer ${
               tab === 'video' ? 'bg-rose-500 text-white shadow' : 'text-zinc-400'
             }`}
           >
-            <Film className="w-3.5 h-3.5" />
-            <span>YouTube</span>
+            <Film className="w-3.5 h-3.5 shrink-0" />
+            <span>Video</span>
           </button>
           <button
             type="button"
@@ -352,22 +532,42 @@ export function PhoneGuestView() {
               setTab('link');
               setPreviewVideoId(null);
             }}
-            className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-medium transition cursor-pointer ${
+            className={`flex items-center justify-center gap-1 rounded-lg py-2 text-xs font-medium transition cursor-pointer ${
               tab === 'link' ? 'bg-rose-500 text-white shadow' : 'text-zinc-400'
             }`}
           >
-            <Link2 className="w-3.5 h-3.5" />
+            <Link2 className="w-3.5 h-3.5 shrink-0" />
             <span>Link</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setTab('queue');
+              setPreviewVideoId(null);
+            }}
+            className={`relative flex items-center justify-center gap-1 rounded-lg py-2 text-xs font-medium transition cursor-pointer ${
+              tab === 'queue' ? 'bg-rose-500 text-white shadow' : 'text-zinc-400'
+            }`}
+          >
+            <ListMusic className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              Queue{upNextEntries.length > 0 ? ` (${upNextEntries.length})` : ''}
+            </span>
+            {(myPlayingNow || myUpcomingEntries.length > 0) && tab !== 'queue' && (
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+            )}
           </button>
         </div>
 
         {/* Search bar (for YT Music & YouTube tabs) */}
-        {tab !== 'link' && (
+        {isAutocompleteEligible && (
           <div className="relative">
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                void executeSearch(query, tab);
+                if (tab === 'music' || tab === 'video') {
+                  void executeSearch(query, tab);
+                }
               }}
               className="flex items-center gap-2 rounded-xl bg-white/[0.06] border border-white/15 focus-within:border-rose-400/60 px-3 py-2"
             >
@@ -418,7 +618,9 @@ export function PhoneGuestView() {
                     type="button"
                     onMouseDown={() => {
                       setQuery(s);
-                      void executeSearch(s, tab);
+                      if (tab === 'music' || tab === 'video') {
+                        void executeSearch(s, tab);
+                      }
                     }}
                     className="w-full text-left px-3 py-2 text-xs text-zinc-200 hover:bg-white/[0.08] flex items-center gap-2 cursor-pointer"
                   >
@@ -441,19 +643,216 @@ export function PhoneGuestView() {
         )}
 
         {/* Optional Guest Name */}
-        <div className="flex items-center gap-2 rounded-xl bg-white/[0.03] border border-white/[0.08] px-3 py-2">
-          <User className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-          <input
-            type="text"
-            maxLength={32}
-            value={guestName}
-            onChange={(e) => setGuestName(e.target.value)}
-            placeholder="Your name (optional, shown when you add a song)"
-            className="w-full bg-transparent text-xs text-zinc-200 placeholder:text-zinc-500 focus:outline-none"
-          />
-        </div>
+        {tab !== 'queue' && (
+          <div className="flex items-center gap-2 rounded-xl bg-white/[0.03] border border-white/[0.08] px-3 py-2">
+            <User className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+            <input
+              type="text"
+              maxLength={32}
+              value={guestName}
+              onChange={(e) => setGuestName(e.target.value)}
+              placeholder="Your name (optional, shown when you add a song)"
+              className="w-full bg-transparent text-xs text-zinc-200 placeholder:text-zinc-500 focus:outline-none"
+            />
+          </div>
+        )}
 
-        {tab === 'link' ? (
+        {tab === 'queue' ? (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5 flex items-center gap-2 text-xs text-zinc-300">
+              <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span>
+                Live queue (view-only) — see what is up next and when your songs play.
+              </span>
+            </div>
+
+            {status?.repeatMode && status.repeatMode !== 'off' && (
+              <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200">
+                {status.repeatMode === 'one'
+                  ? 'Host has Repeat Current Song on — queue waits until repeat is turned off.'
+                  : 'Host has Repeat Queue on — upcoming songs loop in order.'}
+              </div>
+            )}
+
+            {/* Your song(s) highlight */}
+            {(myPlayingNow || myUpcomingEntries.length > 0) && (
+              <div className="rounded-xl border border-emerald-400/30 bg-emerald-500/10 p-3 space-y-2">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
+                  Your Song Timing
+                </div>
+                {myPlayingNow && status?.nowPlaying && (
+                  <div className="flex items-center justify-between gap-2 text-xs bg-black/35 rounded-lg px-2.5 py-2">
+                    <span className="truncate font-medium text-white">
+                      {status.nowPlaying.title}
+                    </span>
+                    <span className="shrink-0 rounded-full bg-emerald-500/20 border border-emerald-400/35 px-2 py-0.5 text-[11px] font-semibold text-emerald-200">
+                      Playing now
+                    </span>
+                  </div>
+                )}
+                {myUpcomingEntries.map((entry) => (
+                  <div
+                    key={entry.item.queueItemId}
+                    className="flex items-center justify-between gap-2 text-xs bg-black/35 rounded-lg px-2.5 py-2"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-medium text-white">
+                        {entry.item.title}
+                      </div>
+                      <div className="text-[11px] text-zinc-400 truncate">
+                        {entry.item.artist}
+                      </div>
+                    </div>
+                    <span className="shrink-0 rounded-full bg-emerald-500/20 border border-emerald-400/35 px-2 py-0.5 text-[11px] font-semibold text-emerald-200">
+                      {entry.position === 1 ? 'Playing next' : `#${entry.position} in line`}
+                      {entry.waitSeconds !== null
+                        ? ` • ${formatWaitEta(entry.waitSeconds)}`
+                        : ''}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Now Playing */}
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                Now Playing
+              </div>
+              {status?.nowPlaying ? (
+                <div
+                  className={`flex items-center gap-3 rounded-xl border p-2.5 ${
+                    myPlayingNow
+                      ? 'bg-emerald-500/10 border-emerald-400/35'
+                      : 'bg-white/[0.04] border-white/10'
+                  }`}
+                >
+                  <img
+                    src={status.nowPlaying.thumbnailUrl}
+                    alt={status.nowPlaying.title}
+                    className="w-12 h-12 rounded-lg object-cover bg-zinc-900 shrink-0"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="text-sm font-medium text-white truncate">
+                        {status.nowPlaying.title}
+                      </span>
+                      {myPlayingNow && (
+                        <span className="shrink-0 rounded-full bg-emerald-500/20 border border-emerald-400/35 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-200">
+                          Yours
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-xs text-zinc-400 truncate">
+                      {status.nowPlaying.artist}
+                      {status.nowPlaying.durationText !== '0:00'
+                        ? ` • ${status.nowPlaying.durationText}`
+                        : ''}
+                      {status.nowPlaying.addedBy ? ` • Added by ${status.nowPlaying.addedBy}` : ''}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-xl border border-white/[0.08] bg-white/[0.02] px-3 py-4 text-center text-xs text-zinc-500">
+                  Nothing playing on Musique right now.
+                </div>
+              )}
+            </div>
+
+            {/* Up Next Queue */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                  Up Next ({upNextEntries.length})
+                </span>
+                {typeof status?.queueLength === 'number' && status.queueLength > 0 && (
+                  <span className="text-[11px] text-zinc-500">
+                    {status.queueLength} total in queue
+                  </span>
+                )}
+              </div>
+
+              {upNextEntries.length === 0 ? (
+                <div className="rounded-xl border border-white/[0.08] bg-white/[0.02] px-3 py-6 text-center space-y-2">
+                  <ListMusic className="w-7 h-7 text-zinc-600 mx-auto" />
+                  <p className="text-xs text-zinc-400">
+                    No upcoming songs after this track. Add a song from Music, Video, or Link!
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  {upNextEntries.map(({ item, position, waitSeconds, isMine }) => (
+                    <div
+                      key={`${item.queueItemId}-${position}`}
+                      className={`flex items-center gap-2.5 rounded-xl border p-2.5 transition ${
+                        isMine
+                          ? 'bg-emerald-500/10 border-emerald-400/35'
+                          : 'bg-white/[0.04] border-white/[0.08]'
+                      }`}
+                    >
+                      <div
+                        className={`w-7 h-7 rounded-lg flex items-center justify-center text-[11px] font-bold shrink-0 ${
+                          position === 1
+                            ? 'bg-rose-500/20 text-rose-200 border border-rose-400/30'
+                            : isMine
+                              ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/30'
+                              : 'bg-black/40 text-zinc-400'
+                        }`}
+                      >
+                        {position === 1 ? '1' : position}
+                      </div>
+
+                      <img
+                        src={item.thumbnailUrl}
+                        alt={item.title}
+                        className="w-10 h-10 rounded-lg object-cover bg-zinc-900 shrink-0"
+                      />
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="text-xs font-medium text-white truncate">
+                            {item.title}
+                          </span>
+                          {isMine && (
+                            <span className="shrink-0 rounded-full bg-emerald-500/20 border border-emerald-400/35 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-200">
+                              Your song
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-zinc-400 truncate">
+                          {item.artist}
+                          {item.durationText !== '0:00' ? ` • ${item.durationText}` : ''}
+                          {item.addedBy ? ` • by ${item.addedBy}` : ''}
+                        </div>
+                      </div>
+
+                      <div className="shrink-0 text-right">
+                        <div
+                          className={`inline-flex items-center gap-1 text-[11px] font-medium ${
+                            position === 1
+                              ? 'text-rose-200'
+                              : isMine
+                                ? 'text-emerald-200'
+                                : 'text-zinc-400'
+                          }`}
+                        >
+                          <Clock3 className="w-3 h-3 shrink-0" />
+                          <span>
+                            {position === 1
+                              ? 'Next'
+                              : waitSeconds !== null
+                                ? formatWaitEta(waitSeconds)
+                                : `#${position}`}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        ) : tab === 'link' ? (
           <div className="space-y-3">
             <div className="rounded-xl bg-white/[0.03] border border-white/10 p-3.5 space-y-2.5">
               <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200">
@@ -551,21 +950,56 @@ export function PhoneGuestView() {
         )}
 
         {/* Read-only receipt history of songs added from this phone */}
-        {addedReceipts.length > 0 && (
+        {addedReceipts.length > 0 && tab !== 'queue' && (
           <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3 space-y-2">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-              Added From This Phone ({addedReceipts.length})
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                Added From This Phone ({addedReceipts.length})
+              </div>
+              <button
+                type="button"
+                onClick={() => setTab('queue')}
+                className="text-[11px] font-medium text-rose-300 hover:text-rose-200 cursor-pointer"
+              >
+                Open Queue →
+              </button>
             </div>
             <div className="space-y-1 max-h-40 overflow-y-auto">
-              {addedReceipts.map((r, i) => (
-                <div
-                  key={`${r.videoId}-${r.addedAt}-${i}`}
-                  className="text-xs text-zinc-300 flex items-center justify-between gap-2 bg-black/30 rounded-lg px-2.5 py-1.5"
-                >
-                  <span className="truncate font-medium">{r.title}</span>
-                  <span className="text-[11px] text-emerald-400 shrink-0">Queued ✓</span>
-                </div>
-              ))}
+              {addedReceipts.map((r, i) => {
+                const isNow = r.requestId
+                  ? status?.nowPlaying?.remoteRequestId === r.requestId
+                  : status?.nowPlaying?.videoId === r.videoId;
+                const matchEntry = upNextEntries.find((e) =>
+                  r.requestId
+                    ? e.item.remoteRequestId === r.requestId
+                    : e.item.videoId === r.videoId
+                );
+                const statusBadge = isNow
+                  ? 'Playing now'
+                  : matchEntry
+                    ? matchEntry.position === 1
+                      ? 'Next up'
+                      : `#${matchEntry.position}${
+                          matchEntry.waitSeconds !== null
+                            ? ` • ${formatWaitEta(matchEntry.waitSeconds)}`
+                            : ''
+                        }`
+                    : 'Queued ✓';
+
+                return (
+                  <button
+                    key={`${r.videoId}-${r.addedAt}-${i}`}
+                    type="button"
+                    onClick={() => setTab('queue')}
+                    className="w-full text-left text-xs text-zinc-300 flex items-center justify-between gap-2 bg-black/30 hover:bg-black/50 rounded-lg px-2.5 py-1.5 transition cursor-pointer"
+                  >
+                    <span className="truncate font-medium">{r.title}</span>
+                    <span className="text-[11px] text-emerald-300 shrink-0 font-medium">
+                      {statusBadge}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>
         )}

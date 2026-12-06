@@ -2,10 +2,14 @@ import { getVideoThumbnailUrls, parseYouTubeInput } from '../../shared/url.js';
 import type {
   LyricsResponse,
   PlaylistSearchResponse,
+  RecommendationsResponse,
   RemoteEnqueueResponse,
   RemoteInboxResponse,
+  RemoteNowPlayingPreview,
+  RemoteQueuePreviewItem,
   RemoteSessionCredentials,
   RemoteSessionStatus,
+  RepeatMode,
   ResolveResponse,
   SearchResponse,
   Track,
@@ -160,7 +164,10 @@ export async function ensureRemoteSession(params: {
   guestToken: string;
   nowPlayingTitle?: string;
   nowPlayingArtist?: string;
+  nowPlaying?: RemoteNowPlayingPreview | null;
   queueLength?: number;
+  repeatMode?: RepeatMode;
+  upNext?: RemoteQueuePreviewItem[];
 }): Promise<RemoteSessionCredentials> {
   const res = await fetch('/api/remote/sessions/ensure', {
     method: 'POST',
@@ -179,7 +186,10 @@ export async function sendRemoteHeartbeat(
   info: {
     nowPlayingTitle?: string;
     nowPlayingArtist?: string;
+    nowPlaying?: RemoteNowPlayingPreview | null;
     queueLength?: number;
+    repeatMode?: RepeatMode;
+    upNext?: RemoteQueuePreviewItem[];
   }
 ): Promise<RemoteSessionStatus> {
   const res = await fetch(`/api/remote/sessions/${encodeURIComponent(sessionId)}/heartbeat`, {
@@ -254,6 +264,27 @@ export async function fetchTrackLyrics(
     return { videoId: track.videoId, synced: false, source: 'none', lines: [] };
   }
   return (await res.json()) as LyricsResponse;
+}
+
+export async function fetchAccountRecommendations(
+  params: {
+    seedVideoIds: string[];
+    seedQueries: string[];
+    excludeVideoIds: string[];
+    hasAccountLikes?: boolean;
+  },
+  signal?: AbortSignal
+): Promise<RecommendationsResponse> {
+  const res = await fetch('/api/recommendations', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+    signal,
+  });
+  if (!res.ok) {
+    throw await readErrorJson(res, 'Could not load song recommendations');
+  }
+  return (await res.json()) as RecommendationsResponse;
 }
 
 export async function enqueueRemoteTrack(

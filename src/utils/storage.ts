@@ -21,6 +21,7 @@ const STORAGE_KEYS = {
   crossfadeDefaultMigration: 'musique.crossfadeDefaultOn.v1',
   remoteSession: 'musique.remoteSession.v1',
   remoteQrMode: 'musique.remoteQrMode.v1',
+  likedSeeds: 'musique.likedSeeds.v1',
 } as const;
 
 export interface PersistedSettings {
@@ -298,6 +299,36 @@ export function saveFixedRemoteSession(
     } else {
       localStorage.removeItem(key);
     }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadAccountLikedSeeds(accountScope?: string): string[] {
+  const key = scopedKey(STORAGE_KEYS.likedSeeds, accountScope);
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+      .slice(0, 12);
+  } catch {
+    return [];
+  }
+}
+
+export function saveAccountLikedSeeds(
+  videoIds: string[],
+  accountScope?: string
+): void {
+  const key = scopedKey(STORAGE_KEYS.likedSeeds, accountScope);
+  try {
+    const deduped = Array.from(
+      new Set(videoIds.map((id) => id.trim()).filter(Boolean))
+    ).slice(0, 12);
+    localStorage.setItem(key, JSON.stringify(deduped));
   } catch {
     // Ignore storage quota errors
   }

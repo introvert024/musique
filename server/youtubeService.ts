@@ -6,6 +6,7 @@ import type {
   LyricLine,
   LyricsResponse,
   PlaylistSearchResponse,
+  RecommendationsResponse,
   ResolveResponse,
   SearchResponse,
   Track,
@@ -608,6 +609,98 @@ export class YouTubeService {
       source: 'none',
       lines: [],
     });
+  }
+
+  async getRecommendations(params: {
+    seedVideoIds?: string[];
+    seedQueries?: string[];
+    excludeVideoIds?: string[];
+    hasAccountLikes?: boolean;
+  }): Promise<RecommendationsResponse> {
+    const rawIds = (params.seedVideoIds || [])
+      .map((id) => id.trim())
+      .filter((id) => /^[a-zA-Z0-9_-]{11}$/.test(id));
+    const seedQueries = (params.seedQueries || [])
+      .map((q) => q.trim())
+      .filter(Boolean)
+      .slice(0, 3);
+    const excludeSet = new Set(params.excludeVideoIds || []);
+
+    const seedIds: string[] = [];
+    const seenSeeds = new Set<string>();
+    for (const id of rawIds) {
+      if (!seenSeeds.has(id)) {
+        seenSeeds.add(id);
+        seedIds.push(id);
+      }
+      if (seedIds.length >= 3) break;
+    }
+
+    const client = await this.getClient();
+
+    // Expand recent search queries into seed tracks if fewer than 2 video seeds exist
+    if (seedIds.length < 2 && seedQueries.length > 0) {
+      const neededQueries = seedQueries.slice(0, 2);
+      const lookups = await Promise.allSettled(
+        neededQueries.map((q) => client.searchSongs(q, { limit: 1 }))
+      );
+      for (const res of lookups) {
+        if (res.status === 'fulfilled' && res.value[0]?.videoId) {
+          const vid = res.value[0].videoId;
+          if (!seenSeeds.has(vid)) {
+            seenSeeds.add(vid);
+            seedIds.push(vid);
+          }
+        }
+      }
+    }
+
+    const reason: RecommendationsResponse['reason'] = params.hasAccountLikes
+      ? 'account-likes'
+      : seedIds.length > 0
+        ? 'account-activity'
+        : 'discover';
+
+    if (seedIds.length === 0) {
+      // Cold-start discover seeds when user has no history yet
+      const defaults = await Promise.allSettled([
+        client.searchSongs('The Weeknd Blinding Lights', { limit: 1 }),
+        client.searchSongs('Daft Punk Instant Crush', { limit: 1 }),
+      ]);
+      for (const d of defaults) {
+        if (d.status === 'fulfilled' && d.value[0]?.videoId) {
+          seedIds.push(d.value[0].videoId);
+        }
+      }
+    }
+
+    const upNextLists = await Promise.allSettled(
+      seedIds.slice(0, 3).map((id) => client.getUpNexts(id))
+    );
+
+    const candidateBuckets: Track[][] = upNextLists
+      .filter(
+        (r): r is PromiseFulfilledResult<SongDetailed[]> =>
+          r.status === 'fulfilled' && Array.isArray(r.value)
+      )
+      .map((r) => r.value.filter((s) => Boolean(s.videoId)).map(mapSongToTrack));
+
+    // Interleave recommendations across taste seeds so mixes stay balanced
+    const tracks: Track[] = [];
+    const pickedIds = new Set<string>([...excludeSet, ...seedIds]);
+    const maxLen = candidateBuckets.reduce((m, b) => Math.max(m, b.length), 0);
+
+    for (let i = 0; i < maxLen && tracks.length < 18; i += 1) {
+      for (const bucket of candidateBuckets) {
+        const candidate = bucket[i];
+        if (!candidate || pickedIds.has(candidate.videoId)) continue;
+        pickedIds.add(candidate.videoId);
+        tracks.push(candidate);
+        if (tracks.length >= 18) break;
+      }
+    }
+
+    return { tracks, reason };
   }
 }
 

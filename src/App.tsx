@@ -16,12 +16,14 @@ import {
 import {
   advanceTrack,
   appendTracks,
+  buildRemoteQueuePreview,
   insertAndPlayNow,
   insertPlayNext,
   previousTrack,
   removeQueueItem,
   reorderQueueItem,
   shufflePersonalQueue,
+  toRemoteQueuePreviewItem,
   type QueueState,
 } from '../shared/queueEngine.js';
 import type {
@@ -30,6 +32,7 @@ import type {
   GoogleUserProfile,
   MediaViewMode,
   QueueItem,
+  RecommendationsResponse,
   RemoteQrMode,
   RemoteQueueRequestItem,
   RemoteSessionCredentials,
@@ -58,23 +61,28 @@ import {
   ApiRequestError,
   createRemoteSession,
   ensureRemoteSession,
+  fetchAccountRecommendations,
   fetchRemoteInbox,
   fetchRuntimeConfig,
   revokeRemoteSession,
   sendRemoteHeartbeat,
 } from './utils/api.js';
 import {
+  fetchLikedSeedVideoIds,
   loadConfiguredClientId,
   loadSavedGoogleUser,
+  loadValidAccessToken,
   signOutGoogle,
 } from './utils/googleAuth.js';
 import {
+  loadAccountLikedSeeds,
   loadActiveQueue,
   loadFixedRemoteSession,
   loadRecentSearches,
   loadRemoteQrMode,
   loadSavedQueues,
   loadSettings,
+  saveAccountLikedSeeds,
   saveActiveQueue,
   saveFixedRemoteSession,
   saveRecentSearches,
@@ -149,6 +157,12 @@ export function App() {
   const [recentSearches, setRecentSearches] = useState<string[]>(() =>
     loadRecentSearches()
   );
+  const [recommendations, setRecommendations] = useState<Track[]>([]);
+  const [recommendationReason, setRecommendationReason] = useState<
+    RecommendationsResponse['reason'] | null
+  >(null);
+  const [recommendationsLoading, setRecommendationsLoading] = useState<boolean>(false);
+  const [recommendationsNonce, setRecommendationsNonce] = useState<number>(0);
 
   const [mediaView, setMediaView] = useState<MediaViewMode>(initialSettings.mediaView);
   const [captionsEnabled, setCaptionsEnabled] = useState<boolean>(
@@ -299,6 +313,103 @@ export function App() {
     crossfadeSessionPaused,
     isCrossfading,
   };
+
+  const latestRecInputsRef = useRef({
+    googleUser,
+    savedQueues,
+    recentSearches,
+    recommendations,
+    recommendationReason,
+  });
+  latestRecInputsRef.current = {
+    googleUser,
+    savedQueues,
+    recentSearches,
+    recommendations,
+    recommendationReason,
+  };
+
+  // Load account-seeded YouTube song recommendations below Recent Searches
+  useEffect(() => {
+    const ctrl = new AbortController();
+    let cancelled = false;
+
+    const loadRecommendations = async () => {
+      setRecommendationsLoading(true);
+      try {
+        const inputs = latestRecInputsRef.current;
+        const snap = latestStateRef.current;
+
+        let likedSeeds = loadAccountLikedSeeds(accountScope);
+        if (inputs.googleUser) {
+          const token = loadValidAccessToken();
+          if (token) {
+            const liveLikes = await fetchLikedSeedVideoIds(token);
+            if (!cancelled && liveLikes.length > 0) {
+              likedSeeds = liveLikes;
+              saveAccountLikedSeeds(liveLikes, accountScope);
+            }
+          }
+        }
+        if (cancelled) return;
+
+        const seedPool: string[] = [];
+        const addSeed = (id?: string) => {
+          const clean = id?.trim();
+          if (!clean || seedPool.includes(clean)) return;
+          seedPool.push(clean);
+        };
+
+        for (const id of likedSeeds) addSeed(id);
+        addSeed(snap.currentTrack?.videoId);
+        for (const item of snap.queueState.items) addSeed(item.videoId);
+        for (const sq of inputs.savedQueues) {
+          for (const item of sq.items) addSeed(item.videoId);
+        }
+
+        let selectedSeeds = seedPool.slice(0, 3);
+        if (seedPool.length > 1 && recommendationsNonce > 0) {
+          const offset = (recommendationsNonce * 2) % seedPool.length;
+          selectedSeeds = [
+            ...seedPool.slice(offset),
+            ...seedPool.slice(0, offset),
+          ].slice(0, 3);
+        }
+
+        const excludeVideoIds = Array.from(
+          new Set([
+            ...snap.queueState.items.map((item) => item.videoId),
+            ...(recommendationsNonce > 0
+              ? inputs.recommendations.map((item) => item.videoId)
+              : []),
+          ])
+        );
+
+        const data = await fetchAccountRecommendations(
+          {
+            seedVideoIds: selectedSeeds,
+            seedQueries: inputs.recentSearches.slice(0, 4),
+            excludeVideoIds,
+            hasAccountLikes: likedSeeds.length > 0,
+          },
+          ctrl.signal
+        );
+        if (cancelled) return;
+        setRecommendations(data.tracks);
+        setRecommendationReason(data.reason);
+      } catch (err) {
+        if ((err as Error).name === 'AbortError' || cancelled) return;
+      } finally {
+        if (!cancelled) setRecommendationsLoading(false);
+      }
+    };
+
+    void loadRecommendations();
+    return () => {
+      cancelled = true;
+      ctrl.abort();
+    };
+  }, [accountScope, recommendationsNonce]);
 
   // Fetch runtime Google Client ID & optional local LAN IP from /api/config
   useEffect(() => {
@@ -919,6 +1030,10 @@ export function App() {
       saveRecentSearches(next);
       return next;
     });
+    const curReason = latestRecInputsRef.current.recommendationReason;
+    if (!curReason || curReason === 'discover') {
+      setRecommendationsNonce((n) => n + 1);
+    }
   }, []);
 
   const handlePlayNow = useCallback(
@@ -1015,6 +1130,7 @@ export function App() {
         setQueueState(existingAccountQueue);
       }
       setSavedQueues(existingSaved);
+      setRecommendationsNonce((n) => n + 1);
       showToast(`Signed in as ${user.name}`);
     },
     [showToast]
@@ -1144,6 +1260,24 @@ export function App() {
 
   // --- Link Phone (Append-Only QR Guest Queue: Fixed per Account default or Variable) ---
 
+  const buildRemoteSnapshotPayload = useCallback(() => {
+    const snap = latestStateRef.current;
+    return {
+      nowPlayingTitle: snap.currentTrack?.title,
+      nowPlayingArtist: snap.currentTrack?.artist,
+      nowPlaying: snap.currentTrack
+        ? {
+            ...toRemoteQueuePreviewItem(snap.currentTrack),
+            elapsedSeconds: Math.max(0, Math.floor(snap.currentTime)),
+            isPlaying: snap.isPlaying,
+          }
+        : null,
+      queueLength: snap.queueState.items.length,
+      repeatMode: snap.repeatMode,
+      upNext: buildRemoteQueuePreview(snap.queueState, snap.repeatMode, 50),
+    };
+  }, []);
+
   const ensureAndActivateFixed = useCallback(
     async (
       creds: RemoteSessionCredentials,
@@ -1154,9 +1288,7 @@ export function App() {
         sessionId: creds.sessionId,
         hostToken: creds.hostToken,
         guestToken: creds.guestToken,
-        nowPlayingTitle: latestStateRef.current.currentTrack?.title,
-        nowPlayingArtist: latestStateRef.current.currentTrack?.artist,
-        queueLength: latestStateRef.current.queueState.items.length,
+        ...buildRemoteSnapshotPayload(),
       });
       remoteLastSeqRef.current = lastSeq;
       setRemoteSession(ensured);
@@ -1166,7 +1298,7 @@ export function App() {
       );
       return ensured;
     },
-    []
+    [buildRemoteSnapshotPayload]
   );
 
   const handleCreateRemoteSession = useCallback(
@@ -1193,11 +1325,11 @@ export function App() {
             targetScope
           );
         }
-        void sendRemoteHeartbeat(next.sessionId, next.hostToken, {
-          nowPlayingTitle: latestStateRef.current.currentTrack?.title,
-          nowPlayingArtist: latestStateRef.current.currentTrack?.artist,
-          queueLength: latestStateRef.current.queueState.items.length,
-        }).catch(() => {});
+        void sendRemoteHeartbeat(
+          next.sessionId,
+          next.hostToken,
+          buildRemoteSnapshotPayload()
+        ).catch(() => {});
       } catch (err) {
         setRemoteError(
           err instanceof Error ? err.message : 'Could not create QR phone session'
@@ -1206,7 +1338,7 @@ export function App() {
         setRemoteLoading(false);
       }
     },
-    [remoteQrMode, accountScope, remoteSession]
+    [remoteQrMode, accountScope, remoteSession, buildRemoteSnapshotPayload]
   );
 
   const handleChangeRemoteQrMode = useCallback(
@@ -1309,11 +1441,11 @@ export function App() {
           void handleCreateRemoteSession('fixed', accountScope);
         });
       } else {
-        void sendRemoteHeartbeat(remoteSession.sessionId, remoteSession.hostToken, {
-          nowPlayingTitle: latestStateRef.current.currentTrack?.title,
-          nowPlayingArtist: latestStateRef.current.currentTrack?.artist,
-          queueLength: latestStateRef.current.queueState.items.length,
-        }).catch((err) => {
+        void sendRemoteHeartbeat(
+          remoteSession.sessionId,
+          remoteSession.hostToken,
+          buildRemoteSnapshotPayload()
+        ).catch((err) => {
           if (err instanceof ApiRequestError && (err.status === 404 || err.status === 410)) {
             void handleCreateRemoteSession('variable', accountScope);
           }
@@ -1370,9 +1502,7 @@ export function App() {
           sessionId: savedFixed.credentials.sessionId,
           hostToken: savedFixed.credentials.hostToken,
           guestToken: savedFixed.credentials.guestToken,
-          nowPlayingTitle: latestStateRef.current.currentTrack?.title,
-          nowPlayingArtist: latestStateRef.current.currentTrack?.artist,
-          queueLength: latestStateRef.current.queueState.items.length,
+          ...buildRemoteSnapshotPayload(),
         })
           .then((ensured) => {
             if (cancelled) return;
@@ -1440,7 +1570,11 @@ export function App() {
           );
         }
 
-        const tracksToAppend = fresh.map((item) => item.track);
+        const tracksToAppend = fresh.map((item) => ({
+          ...item.track,
+          addedBy: item.addedBy,
+          remoteRequestId: item.requestId,
+        }));
         setQueueEnded(false);
         setQueueState((prev) => {
           const wasEmpty = prev.items.length === 0;
@@ -1499,20 +1633,28 @@ export function App() {
     showToast,
   ]);
 
-  // Keep linked phones updated with read-only Now Playing info
+  // Keep linked phones updated with read-only Now Playing + Up Next queue
   useEffect(() => {
     if (!remoteSession) return;
-    void sendRemoteHeartbeat(remoteSession.sessionId, remoteSession.hostToken, {
-      nowPlayingTitle: currentTrack?.title,
-      nowPlayingArtist: currentTrack?.artist,
-      queueLength: queueState.items.length,
-    }).catch(() => {});
+    const sync = () => {
+      void sendRemoteHeartbeat(
+        remoteSession.sessionId,
+        remoteSession.hostToken,
+        buildRemoteSnapshotPayload()
+      ).catch(() => {});
+    };
+    sync();
+    if (!isPlaying) return;
+    const timer = window.setInterval(sync, 8000);
+    return () => window.clearInterval(timer);
   }, [
     remoteSession,
+    buildRemoteSnapshotPayload,
+    queueState.items,
+    queueState.currentIndex,
+    repeatMode,
+    isPlaying,
     currentTrack?.queueItemId,
-    currentTrack?.title,
-    currentTrack?.artist,
-    queueState.items.length,
   ]);
 
   // Keyboard shortcuts outside text inputs
@@ -1904,6 +2046,12 @@ export function App() {
                 recentSearches={recentSearches}
                 googleUser={googleUser}
                 googleClientId={googleClientId}
+                recommendations={recommendations}
+                recommendationReason={recommendationReason}
+                recommendationsLoading={recommendationsLoading}
+                onRefreshRecommendations={() =>
+                  setRecommendationsNonce((n) => n + 1)
+                }
                 onOpenGoogleAuth={() => setShowAuthModal(true)}
                 onGoogleSignedIn={handleGoogleSignedIn}
                 onRecordSearch={handleRecordSearch}
@@ -2033,6 +2181,12 @@ export function App() {
                 recentSearches={recentSearches}
                 googleUser={googleUser}
                 googleClientId={googleClientId}
+                recommendations={recommendations}
+                recommendationReason={recommendationReason}
+                recommendationsLoading={recommendationsLoading}
+                onRefreshRecommendations={() =>
+                  setRecommendationsNonce((n) => n + 1)
+                }
                 onOpenGoogleAuth={() => setShowAuthModal(true)}
                 onGoogleSignedIn={handleGoogleSignedIn}
                 onRecordSearch={handleRecordSearch}

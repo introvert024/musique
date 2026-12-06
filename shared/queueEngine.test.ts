@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   advanceTrack,
   appendTracks,
+  buildRemoteQueuePreview,
   insertAndPlayNow,
   insertPlayNext,
   previousTrack,
@@ -170,5 +171,24 @@ describe('YouTube & YouTube Music URL parser', () => {
     expect(parseIsoDurationSeconds('PT5M')).toBe(300);
     expect(parseIsoDurationSeconds(undefined)).toBe(0);
     expect(parseIsoDurationSeconds('invalid')).toBe(0);
+  });
+
+  it('builds upcoming queue previews preserving guest request metadata and repeat-all wrap', () => {
+    const state = appendTracks({ items: [], currentIndex: -1 }, [
+      makeTrack('aaaaaaaaaaa', 'First'),
+      { ...makeTrack('bbbbbbbbbbb', 'Second'), addedBy: 'Alex', remoteRequestId: 'req-b' },
+      makeTrack('ccccccccccc', 'Third'),
+    ]);
+    const playingSecond = { ...state, currentIndex: 1 };
+
+    const previewOff = buildRemoteQueuePreview(playingSecond, 'off');
+    expect(previewOff.map((i) => i.title)).toEqual(['Third']);
+
+    const previewAll = buildRemoteQueuePreview(playingSecond, 'all');
+    expect(previewAll.map((i) => i.title)).toEqual(['Third', 'First']);
+
+    const previewStart = buildRemoteQueuePreview(state, 'off');
+    expect(previewStart.map((i) => i.remoteRequestId)).toEqual(['req-b', undefined]);
+    expect(previewStart[0].addedBy).toBe('Alex');
   });
 });

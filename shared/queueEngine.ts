@@ -1,6 +1,19 @@
-import type { QueueItem, RepeatMode, Track } from './types.js';
+import type {
+  QueueItem,
+  RemoteQueuePreviewItem,
+  RepeatMode,
+  Track,
+} from './types.js';
 
-export function createQueueItem(track: Track, makeId?: () => string): QueueItem {
+export type QueuableTrack = Track & {
+  addedBy?: string;
+  remoteRequestId?: string;
+};
+
+export function createQueueItem(
+  track: QueuableTrack,
+  makeId?: () => string
+): QueueItem {
   const queueItemId = makeId
     ? makeId()
     : `${track.videoId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -18,7 +31,7 @@ export interface QueueState {
 
 export function appendTracks(
   state: QueueState,
-  tracks: Track[],
+  tracks: QueuableTrack[],
   makeId?: () => string
 ): QueueState {
   if (tracks.length === 0) return state;
@@ -30,7 +43,7 @@ export function appendTracks(
 
 export function insertPlayNext(
   state: QueueState,
-  tracks: Track[],
+  tracks: QueuableTrack[],
   makeId?: () => string
 ): QueueState {
   if (tracks.length === 0) return state;
@@ -54,7 +67,7 @@ export function insertPlayNext(
 
 export function insertAndPlayNow(
   state: QueueState,
-  track: Track,
+  track: QueuableTrack,
   makeId?: () => string
 ): QueueState {
   const item = createQueueItem(track, makeId);
@@ -206,4 +219,44 @@ export function previousTrack(
   }
 
   return { nextIndex: 0, restartCurrent: true };
+}
+
+export function toRemoteQueuePreviewItem(
+  item: QueueItem
+): RemoteQueuePreviewItem {
+  return {
+    queueItemId: item.queueItemId,
+    videoId: item.videoId,
+    title: item.title,
+    artist: item.artist,
+    durationSeconds: item.durationSeconds,
+    durationText: item.durationText,
+    thumbnailUrl: item.thumbnailUrl,
+    addedBy: item.addedBy,
+    remoteRequestId: item.remoteRequestId,
+  };
+}
+
+/**
+ * Returns upcoming tracks in true playback order after currentIndex,
+ * wrapping around when repeatMode is 'all'.
+ */
+export function buildRemoteQueuePreview(
+  state: QueueState,
+  repeatMode: RepeatMode = 'off',
+  maxItems = 50
+): RemoteQueuePreviewItem[] {
+  const { items, currentIndex } = state;
+  if (items.length === 0 || maxItems <= 0) return [];
+
+  if (currentIndex < 0 || currentIndex >= items.length) {
+    return items.slice(0, maxItems).map(toRemoteQueuePreviewItem);
+  }
+
+  const upcoming = items.slice(currentIndex + 1);
+  if (repeatMode === 'all' && items.length > 1) {
+    upcoming.push(...items.slice(0, currentIndex));
+  }
+
+  return upcoming.slice(0, maxItems).map(toRemoteQueuePreviewItem);
 }

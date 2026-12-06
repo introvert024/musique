@@ -18,6 +18,8 @@ export interface Track {
 export interface QueueItem extends Track {
   queueItemId: string;
   addedAt: number;
+  addedBy?: string;
+  remoteRequestId?: string;
 }
 
 export type MediaViewMode = 'video' | 'picture' | 'lyrics';
@@ -57,6 +59,11 @@ export interface ResolveResponse {
   tracks: Track[];
   playlistTitle?: string;
   warnings?: string[];
+}
+
+export interface RecommendationsResponse {
+  tracks: Track[];
+  reason: 'account-likes' | 'account-activity' | 'discover';
 }
 
 export interface GoogleUserProfile {
@@ -136,12 +143,32 @@ export interface RemoteSessionCredentials {
   expiresAt: number;
 }
 
+export interface RemoteQueuePreviewItem {
+  queueItemId: string;
+  videoId: string;
+  title: string;
+  artist: string;
+  durationSeconds: number;
+  durationText: string;
+  thumbnailUrl: string;
+  addedBy?: string;
+  remoteRequestId?: string;
+}
+
+export interface RemoteNowPlayingPreview extends RemoteQueuePreviewItem {
+  elapsedSeconds?: number;
+  isPlaying?: boolean;
+}
+
 export interface RemoteSessionStatus {
   active: boolean;
   sessionId: string;
   nowPlayingTitle?: string;
   nowPlayingArtist?: string;
+  nowPlaying?: RemoteNowPlayingPreview;
   queueLength?: number;
+  repeatMode?: RepeatMode;
+  upNext?: RemoteQueuePreviewItem[];
   updatedAt: number;
 }
 

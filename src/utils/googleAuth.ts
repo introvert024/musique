@@ -557,3 +557,27 @@ export async function fetchYouTubePlaylistTracks(
 
   return hydrateTrackDurations(accessToken, tracks);
 }
+
+/**
+ * Silently fetches up to 8 liked video IDs for recommendation seeding.
+ * Returns [] if the user lacks youtube.readonly scope or the YouTube API isn't enabled.
+ */
+export async function fetchLikedSeedVideoIds(
+  accessToken: string
+): Promise<string[]> {
+  try {
+    const res = await fetch(
+      'https://www.googleapis.com/youtube/v3/videos?part=id&myRating=like&maxResults=8',
+      { headers: { Authorization: `Bearer ${accessToken}` } }
+    );
+    if (!res.ok) return [];
+    const data = (await res.json()) as {
+      items?: Array<{ id?: string }>;
+    };
+    return (data.items || [])
+      .map((item) => item.id?.trim())
+      .filter((id): id is string => Boolean(id));
+  } catch {
+    return [];
+  }
+}
