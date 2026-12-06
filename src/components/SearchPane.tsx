@@ -33,7 +33,9 @@ interface SearchPaneProps {
   recommendations: Track[];
   recommendationReason: RecommendationsResponse['reason'] | null;
   recommendationsLoading: boolean;
+  syncingYouTube?: boolean;
   onRefreshRecommendations: () => void;
+  onSyncYouTubeRecommendations: () => void;
   onOpenGoogleAuth: () => void;
   onGoogleSignedIn: (user: GoogleUserProfile) => void;
   onRecordSearch: (query: string) => void;
@@ -61,7 +63,9 @@ export function SearchPane({
   recommendations,
   recommendationReason,
   recommendationsLoading,
+  syncingYouTube = false,
   onRefreshRecommendations,
+  onSyncYouTubeRecommendations,
   onOpenGoogleAuth,
   onGoogleSignedIn,
   onRecordSearch,
@@ -578,23 +582,32 @@ export function SearchPane({
                       <p className="text-[11px] text-zinc-500 truncate">
                         {recommendationReason === 'account-likes'
                           ? googleUser
-                            ? `Based on ${googleUser.name.split(' ')[0]}'s YouTube likes & mixes`
-                            : 'Based on your YouTube likes & mixes'
+                            ? `Based on ${googleUser.name.split(' ')[0]}'s YouTube likes & library`
+                            : 'Based on your YouTube likes & library'
                           : recommendationReason === 'account-activity'
-                            ? 'Based on your mixes & recent searches'
+                            ? 'Based on your mixes, plays & recent searches'
                             : 'Suggested from YouTube Music'}
                       </p>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
-                      {!googleUser && (
+                      {!googleUser ? (
                         <button
                           type="button"
                           onClick={onOpenGoogleAuth}
                           className="rounded-lg bg-white/[0.05] hover:bg-white/[0.11] border border-white/10 px-2 py-1 text-[11px] text-zinc-300 transition cursor-pointer"
                         >
-                          Sign in for likes
+                          Connect YouTube
                         </button>
-                      )}
+                      ) : recommendationReason !== 'account-likes' ? (
+                        <button
+                          type="button"
+                          disabled={syncingYouTube}
+                          onClick={onSyncYouTubeRecommendations}
+                          className="rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/30 px-2 py-1 text-[11px] text-rose-200 disabled:opacity-50 transition cursor-pointer"
+                        >
+                          {syncingYouTube ? 'Syncing...' : 'Sync YT Account'}
+                        </button>
+                      ) : null}
                       <button
                         type="button"
                         onClick={onRefreshRecommendations}

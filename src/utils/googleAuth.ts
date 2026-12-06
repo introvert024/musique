@@ -558,26 +558,152 @@ export async function fetchYouTubePlaylistTracks(
   return hydrateTrackDurations(accessToken, tracks);
 }
 
+export interface AccountYouTubeSeeds {
+  videoIds: string[];
+  queries: string[];
+}
+
 /**
- * Silently fetches up to 8 liked video IDs for recommendation seeding.
- * Returns [] if the user lacks youtube.readonly scope or the YouTube API isn't enabled.
+ * Silently gathers personalized seed video IDs and music queries from the user's
+ * YouTube account (Music likes prioritized, personal playlists, and subscriptions).
+ * Returns empty lists if the user lacks youtube.readonly scope or YouTube Data API isn't enabled.
+ */
+export async function fetchAccountYouTubeSeeds(
+  accessToken: string
+): Promise<AccountYouTubeSeeds> {
+  const musicVideoIds: string[] = [];
+  const otherVideoIds: string[] = [];
+  const seedQueries: string[] = [];
+  const seenIds = new Set<string>();
+  const seenQueries = new Set<string>();
+
+  const pushQuery = (raw?: string) => {
+    const clean = raw?.replace(/\s*\((official|music)\s+video\)|\s*\[official.*?\]/gi, '').trim();
+    if (!clean || clean.length < 2) return;
+    const lower = clean.toLowerCase();
+    if (seenQueries.has(lower)) return;
+    seenQueries.add(lower);
+    seedQueries.push(clean);
+  };
+
+  // 1) Liked YouTube / YT Music videos (categoryId "10" = Music prioritized)
+  try {
+    const res = await fetch(
+      'https://www.googleapis.com/youtube/v3/videos?part=id,snippet&myRating=like&maxResults=12',
+      { headers: { Authorization: `Bearer ${accessToken}` } }
+    );
+    if (res.ok) {
+      const data = (await res.json()) as {
+        items?: Array<{
+          id?: string;
+          snippet?: {
+            title?: string;
+            channelTitle?: string;
+            categoryId?: string;
+          };
+        }>;
+      };
+      for (const item of data.items || []) {
+        const id = item.id?.trim();
+        if (!id || seenIds.has(id)) continue;
+        seenIds.add(id);
+        const isMusic = item.snippet?.categoryId === '10';
+        if (isMusic) {
+          musicVideoIds.push(id);
+        } else {
+          otherVideoIds.push(id);
+        }
+        const title = item.snippet?.title?.trim();
+        const channel = item.snippet?.channelTitle?.replace(/\s*-\s*Topic$/, '').trim();
+        if (title) {
+          pushQuery(channel && !title.toLowerCase().includes(channel.toLowerCase()) ? `${title} ${channel}` : title);
+        }
+      }
+    }
+  } catch {
+    // Silent fallback
+  }
+
+  // 2) Top personal YouTube playlist tracks (if likes didn't yield many music tracks)
+  if (musicVideoIds.length < 4) {
+    try {
+      const plRes = await fetch(
+        'https://www.googleapis.com/youtube/v3/playlists?part=id,snippet&mine=true&maxResults=3',
+        { headers: { Authorization: `Bearer ${accessToken}` } }
+      );
+      if (plRes.ok) {
+        const plData = (await plRes.json()) as {
+          items?: Array<{ id?: string }>;
+        };
+        const firstPlaylistId = plData.items?.find((p) => p.id)?.id;
+        if (firstPlaylistId) {
+          const itemsRes = await fetch(
+            `https://www.googleapis.com/youtube/v3/playlistItems?part=snippet,contentDetails&playlistId=${encodeURIComponent(
+              firstPlaylistId
+            )}&maxResults=6`,
+            { headers: { Authorization: `Bearer ${accessToken}` } }
+          );
+          if (itemsRes.ok) {
+            const itemsData = (await itemsRes.json()) as {
+              items?: Array<{
+                snippet?: {
+                  title?: string;
+                  videoOwnerChannelTitle?: string;
+                  resourceId?: { videoId?: string };
+                };
+                contentDetails?: { videoId?: string };
+              }>;
+            };
+            for (const entry of itemsData.items || []) {
+              const id = (
+                entry.contentDetails?.videoId || entry.snippet?.resourceId?.videoId
+              )?.trim();
+              if (!id || seenIds.has(id)) continue;
+              seenIds.add(id);
+              musicVideoIds.push(id);
+              const title = entry.snippet?.title;
+              if (title && title !== 'Deleted video' && title !== 'Private video') {
+                pushQuery(title);
+              }
+            }
+          }
+        }
+      }
+    } catch {
+      // Silent fallback
+    }
+  }
+
+  // 3) Subscribed channels (adds taste artist/creator context)
+  try {
+    const subRes = await fetch(
+      'https://www.googleapis.com/youtube/v3/subscriptions?part=snippet&mine=true&maxResults=6',
+      { headers: { Authorization: `Bearer ${accessToken}` } }
+    );
+    if (subRes.ok) {
+      const subData = (await subRes.json()) as {
+        items?: Array<{ snippet?: { title?: string } }>;
+      };
+      for (const item of subData.items || []) {
+        pushQuery(item.snippet?.title?.replace(/\s*-\s*Topic$/, ''));
+      }
+    }
+  } catch {
+    // Silent fallback
+  }
+
+  return {
+    videoIds: [...musicVideoIds, ...otherVideoIds].slice(0, 16),
+    queries: seedQueries.slice(0, 12),
+  };
+}
+
+/**
+ * Legacy helper returning just liked/account seed video IDs.
  */
 export async function fetchLikedSeedVideoIds(
   accessToken: string
 ): Promise<string[]> {
-  try {
-    const res = await fetch(
-      'https://www.googleapis.com/youtube/v3/videos?part=id&myRating=like&maxResults=8',
-      { headers: { Authorization: `Bearer ${accessToken}` } }
-    );
-    if (!res.ok) return [];
-    const data = (await res.json()) as {
-      items?: Array<{ id?: string }>;
-    };
-    return (data.items || [])
-      .map((item) => item.id?.trim())
-      .filter((id): id is string => Boolean(id));
-  } catch {
-    return [];
-  }
+  const { videoIds } = await fetchAccountYouTubeSeeds(accessToken);
+  return videoIds;
 }

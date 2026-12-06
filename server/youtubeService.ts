@@ -623,7 +623,7 @@ export class YouTubeService {
     const seedQueries = (params.seedQueries || [])
       .map((q) => q.trim())
       .filter(Boolean)
-      .slice(0, 3);
+      .slice(0, 4);
     const excludeSet = new Set(params.excludeVideoIds || []);
 
     const seedIds: string[] = [];
@@ -638,9 +638,10 @@ export class YouTubeService {
 
     const client = await this.getClient();
 
-    // Expand recent search queries into seed tracks if fewer than 2 video seeds exist
-    if (seedIds.length < 2 && seedQueries.length > 0) {
-      const neededQueries = seedQueries.slice(0, 2);
+    // Always resolve up to 2 taste/search queries alongside video IDs so both
+    // recent searches and non-YTMusic liked YouTube video titles yield mixes.
+    if (seedQueries.length > 0 && seedIds.length < 4) {
+      const neededQueries = seedQueries.slice(0, seedIds.length === 0 ? 3 : 2);
       const lookups = await Promise.allSettled(
         neededQueries.map((q) => client.searchSongs(q, { limit: 1 }))
       );
@@ -675,7 +676,7 @@ export class YouTubeService {
     }
 
     const upNextLists = await Promise.allSettled(
-      seedIds.slice(0, 3).map((id) => client.getUpNexts(id))
+      seedIds.slice(0, 4).map((id) => client.getUpNexts(id))
     );
 
     const candidateBuckets: Track[][] = upNextLists
@@ -683,7 +684,20 @@ export class YouTubeService {
         (r): r is PromiseFulfilledResult<SongDetailed[]> =>
           r.status === 'fulfilled' && Array.isArray(r.value)
       )
-      .map((r) => r.value.filter((s) => Boolean(s.videoId)).map(mapSongToTrack));
+      .map((r) => r.value.filter((s) => Boolean(s.videoId)).map(mapSongToTrack))
+      .filter((b) => b.length > 0);
+
+    // If direct ID mixes yielded too few songs (e.g. non-music YouTube IDs), fall back to seedQueries
+    if (candidateBuckets.length === 0 && seedQueries.length > 0) {
+      const fallbackSearches = await Promise.allSettled(
+        seedQueries.slice(0, 2).map((q) => client.searchSongs(q, { limit: 10 }))
+      );
+      for (const res of fallbackSearches) {
+        if (res.status === 'fulfilled' && res.value.length > 0) {
+          candidateBuckets.push(res.value.filter((s) => Boolean(s.videoId)).map(mapSongToTrack));
+        }
+      }
+    }
 
     // Interleave recommendations across taste seeds so mixes stay balanced
     const tracks: Track[] = [];

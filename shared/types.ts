@@ -111,6 +111,16 @@ export interface SyncPlaybackSnapshot {
   queueEnded: boolean;
   crossfade?: CrossfadeSettings;
   crossfadeSessionPaused?: boolean;
+  qrJoinUrl?: string;
+  qrMode?: RemoteQrMode;
+  qrOverlayVisible?: boolean;
+  qrAccountLabel?: string;
+  remoteAddedCount?: number;
+  remoteRecentItems?: Array<{
+    requestId: string;
+    title: string;
+    addedBy?: string;
+  }>;
   updatedAt: number;
   senderId: string;
 }
@@ -131,6 +141,8 @@ export type SyncMessage =
   | { type: 'CMD_TOGGLE_MEDIA_VIEW'; senderId: string; mode?: MediaViewMode }
   | { type: 'CMD_SET_AUDIO_MODE'; senderId: string; mode: DedicatedAudioMode }
   | { type: 'CMD_TOGGLE_FULLSCREEN'; senderId: string }
+  | { type: 'CMD_ENSURE_QR'; senderId: string }
+  | { type: 'CMD_TOGGLE_QR'; senderId: string; visible?: boolean }
   | { type: 'CMD_TRACK_ENDED'; senderId: string };
 
 export type RemoteQrMode = 'fixed' | 'variable';

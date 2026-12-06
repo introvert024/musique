@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Maximize2, Minimize2, Monitor } from 'lucide-react';
+import { Maximize2, Minimize2, Monitor, QrCode } from 'lucide-react';
 import { DEFAULT_CROSSFADE_SETTINGS } from '../../shared/crossfade.js';
 import type {
   DedicatedAudioMode,
@@ -13,6 +13,7 @@ import {
 } from '../utils/sync.js';
 import { useTrackLyrics } from '../hooks/useTrackLyrics.js';
 import { DualDeckPlayer, type DualDeckTarget } from './DualDeckPlayer.js';
+import { QrCornerOverlay } from './QrCodeVisual.js';
 
 export function DedicatedDisplayView() {
   const senderId = useMemo(() => createSyncSenderId(), []);
@@ -228,24 +229,63 @@ export function DedicatedDisplayView() {
         </div>
       )}
 
-      {/* Subtle hover-only Fullscreen toggle */}
-      <button
-        type="button"
-        onClick={() => void toggleFullscreen()}
-        title={isFullscreen ? 'Exit Fullscreen (F)' : 'Enter Fullscreen (F)'}
-        aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
-        className={`absolute top-3 right-3 z-40 rounded-lg bg-black/55 hover:bg-black/80 border border-white/15 p-2 text-zinc-200 backdrop-blur-md transition-opacity duration-200 cursor-pointer ${
-          nudgeFullscreenBtn
-            ? 'opacity-100 ring-2 ring-rose-400'
-            : 'opacity-0 group-hover:opacity-100 focus:opacity-100'
+      {/* Synced QR Overlay for Dedicated Display */}
+      {snapshot?.qrOverlayVisible && (
+        <div className="absolute bottom-5 right-5 z-40">
+          <QrCornerOverlay
+            joinUrl={snapshot.qrJoinUrl || ''}
+            qrMode={snapshot.qrMode}
+            addedCount={snapshot.remoteAddedCount ?? 0}
+            onClose={() =>
+              busRef.current?.post({
+                type: 'CMD_TOGGLE_QR',
+                senderId,
+                visible: false,
+              })
+            }
+          />
+        </div>
+      )}
+
+      {/* Top-right Dedicated Display controls: Show QR + Fullscreen */}
+      <div
+        className={`absolute top-3 right-3 z-40 flex items-center gap-1.5 transition-opacity duration-200 ${
+          nudgeFullscreenBtn || snapshot?.qrOverlayVisible
+            ? 'opacity-100'
+            : 'opacity-75 hover:opacity-100 focus-within:opacity-100'
         }`}
       >
-        {isFullscreen ? (
-          <Minimize2 className="w-4 h-4" />
-        ) : (
-          <Maximize2 className="w-4 h-4" />
-        )}
-      </button>
+        <button
+          type="button"
+          onClick={() => busRef.current?.post({ type: 'CMD_TOGGLE_QR', senderId })}
+          title={snapshot?.qrOverlayVisible ? 'Hide QR code overlay' : 'Show QR code on Dedicated Display'}
+          aria-label={snapshot?.qrOverlayVisible ? 'Hide QR' : 'Show QR'}
+          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-medium backdrop-blur-md transition cursor-pointer ${
+            snapshot?.qrOverlayVisible
+              ? 'bg-emerald-500/25 border-emerald-400/50 text-emerald-100'
+              : 'bg-black/60 hover:bg-black/80 border-white/15 text-zinc-200'
+          }`}
+        >
+          <QrCode className="w-4 h-4 shrink-0" />
+          <span>{snapshot?.qrOverlayVisible ? 'Hide QR' : 'Show QR'}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => void toggleFullscreen()}
+          title={isFullscreen ? 'Exit Fullscreen (F)' : 'Enter Fullscreen (F)'}
+          aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+          className={`rounded-lg bg-black/60 hover:bg-black/80 border border-white/15 p-2 text-zinc-200 backdrop-blur-md transition cursor-pointer ${
+            nudgeFullscreenBtn ? 'ring-2 ring-rose-400' : ''
+          }`}
+        >
+          {isFullscreen ? (
+            <Minimize2 className="w-4 h-4" />
+          ) : (
+            <Maximize2 className="w-4 h-4" />
+          )}
+        </button>
+      </div>
     </div>
   );
 }

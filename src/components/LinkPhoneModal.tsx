@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
-import QRCode from 'qrcode';
+import { useMemo, useState } from 'react';
 import {
   Check,
   Copy,
   ExternalLink,
   Loader2,
+  Monitor,
+  PictureInPicture2,
   Pin,
   Power,
   RefreshCw,
@@ -18,6 +19,8 @@ import type {
   RemoteQueueRequestItem,
   RemoteSessionCredentials,
 } from '../../shared/types.js';
+import { buildRemoteJoinUrl, isLocalhostHost } from '../utils/remoteUrl.js';
+import { QrCodeGraphic } from './QrCodeVisual.js';
 
 interface LinkPhoneModalProps {
   open: boolean;
@@ -32,6 +35,8 @@ interface LinkPhoneModalProps {
   onQrModeChange: (mode: RemoteQrMode) => void;
   onStartOrRotateSession: () => void;
   onStopSession: () => void;
+  onPopoutFloatingQr: () => void;
+  onOpenQrDisplayWindow: () => void;
 }
 
 export function LinkPhoneModal({
@@ -47,57 +52,17 @@ export function LinkPhoneModal({
   onQrModeChange,
   onStartOrRotateSession,
   onStopSession,
+  onPopoutFloatingQr,
+  onOpenQrDisplayWindow,
 }: LinkPhoneModalProps) {
-  const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [copied, setCopied] = useState(false);
 
-  const isLocalhost =
-    typeof window !== 'undefined' &&
-    ['localhost', '127.0.0.1'].includes(window.location.hostname);
+  const isLocalhost = isLocalhostHost();
 
-  const effectiveOrigin = useMemo(() => {
-    if (typeof window === 'undefined') return 'https://musique-zeta.vercel.app';
-    if (isLocalhost && lanHost) {
-      const portPart = window.location.port ? `:${window.location.port}` : '';
-      return `${window.location.protocol}//${lanHost}${portPart}`;
-    }
-    return window.location.origin;
-  }, [isLocalhost, lanHost]);
-
-  const joinUrl = useMemo(() => {
-    if (!session) return '';
-    return `${effectiveOrigin}/remote?session=${encodeURIComponent(
-      session.sessionId
-    )}&key=${encodeURIComponent(session.guestToken)}`;
-  }, [effectiveOrigin, session]);
-
-  useEffect(() => {
-    let cancelled = false;
-    if (!open || !joinUrl) {
-      setQrDataUrl('');
-      return;
-    }
-
-    QRCode.toDataURL(joinUrl, {
-      width: 260,
-      margin: 2,
-      errorCorrectionLevel: 'M',
-      color: {
-        dark: '#0b0b12',
-        light: '#ffffff',
-      },
-    })
-      .then((url) => {
-        if (!cancelled) setQrDataUrl(url);
-      })
-      .catch(() => {
-        if (!cancelled) setQrDataUrl('');
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [open, joinUrl]);
+  const joinUrl = useMemo(
+    () => buildRemoteJoinUrl(session, lanHost),
+    [session, lanHost]
+  );
 
   if (!open) return null;
 
@@ -205,18 +170,31 @@ export function LinkPhoneModal({
             <>
               {/* QR Code Card */}
               <div className="flex flex-col items-center gap-3 rounded-2xl bg-white/[0.04] border border-white/10 p-4">
-                <div className="rounded-2xl bg-white p-3 shadow-xl">
-                  {qrDataUrl ? (
-                    <img
-                      src={qrDataUrl}
-                      alt="Scan QR code to add music from phone"
-                      className="w-52 h-52 block"
-                    />
-                  ) : (
-                    <div className="w-52 h-52 flex items-center justify-center text-xs text-zinc-500">
-                      Generating QR...
-                    </div>
-                  )}
+                <div className="w-[232px] h-[232px] rounded-2xl bg-white p-3 shadow-xl">
+                  <QrCodeGraphic value={joinUrl} size={260} />
+                </div>
+
+                {/* Pop out QR cleanly (floating widget or standalone second-display window) */}
+                <div className="w-full grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onPopoutFloatingQr();
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/15 py-2 px-2.5 text-xs font-medium text-zinc-100 transition cursor-pointer"
+                  >
+                    <PictureInPicture2 className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                    <span>Pop Out QR</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onOpenQrDisplayWindow}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 py-2 px-2.5 text-xs font-medium text-emerald-200 transition cursor-pointer"
+                  >
+                    <Monitor className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    <span>2nd Display QR</span>
+                  </button>
                 </div>
 
                 {isLocalhost && (

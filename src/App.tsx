@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ExternalLink,
   Layers,
   ListMusic,
   Lock,
   Maximize2,
   Minimize2,
   Music,
+  QrCode,
   Search,
   Smartphone,
 } from 'lucide-react';
@@ -47,8 +49,10 @@ import {
   type DualDeckTarget,
   type PreloadStatus,
 } from './components/DualDeckPlayer.js';
+import { FloatingQrPopout } from './components/FloatingQrPopout.js';
 import { GoogleAuthModal } from './components/GoogleAuthModal.js';
 import { LinkPhoneModal } from './components/LinkPhoneModal.js';
+import { QrCornerOverlay } from './components/QrCodeVisual.js';
 import { QueuePane } from './components/QueuePane.js';
 import {
   QueuePrebufferWorker,
@@ -68,21 +72,27 @@ import {
   sendRemoteHeartbeat,
 } from './utils/api.js';
 import {
-  fetchLikedSeedVideoIds,
+  fetchAccountYouTubeSeeds,
   loadConfiguredClientId,
   loadSavedGoogleUser,
   loadValidAccessToken,
+  requestGoogleSignIn,
   signOutGoogle,
 } from './utils/googleAuth.js';
+import { buildRemoteJoinUrl } from './utils/remoteUrl.js';
 import {
   loadAccountLikedSeeds,
+  loadAccountSeedQueries,
   loadActiveQueue,
   loadFixedRemoteSession,
+  loadPlayHistorySeeds,
   loadRecentSearches,
   loadRemoteQrMode,
   loadSavedQueues,
   loadSettings,
+  recordPlayHistorySeed,
   saveAccountLikedSeeds,
+  saveAccountSeedQueries,
   saveActiveQueue,
   saveFixedRemoteSession,
   saveRecentSearches,
@@ -104,6 +114,7 @@ export function App() {
   const senderId = useMemo(() => createSyncSenderId(), []);
   const syncBusRef = useRef<MusiqueSyncBus | null>(null);
   const dedicatedWinRef = useRef<Window | null>(null);
+  const qrWinRef = useRef<Window | null>(null);
   const pipWinRef = useRef<Window | null>(null);
   const pipPlayerRef = useRef<YTPlayerInstance | null>(null);
 
@@ -139,9 +150,16 @@ export function App() {
       : null
   );
   const [showLinkPhoneModal, setShowLinkPhoneModal] = useState<boolean>(false);
+  const [qrOverlayVisible, setQrOverlayVisible] = useState<boolean>(false);
+  const [showFloatingQr, setShowFloatingQr] = useState<boolean>(false);
   const [remoteLoading, setRemoteLoading] = useState<boolean>(false);
   const [remoteError, setRemoteError] = useState<string | null>(null);
   const [remoteAddedHistory, setRemoteAddedHistory] = useState<RemoteQueueRequestItem[]>([]);
+
+  const qrJoinUrl = useMemo(
+    () => buildRemoteJoinUrl(remoteSession, lanHost),
+    [remoteSession, lanHost]
+  );
   const remoteLastSeqRef = useRef<number>(
     initialFixedRemote && !initialFixedRemote.paused ? initialFixedRemote.lastSeq : 0
   );
@@ -162,6 +180,7 @@ export function App() {
     RecommendationsResponse['reason'] | null
   >(null);
   const [recommendationsLoading, setRecommendationsLoading] = useState<boolean>(false);
+  const [syncingYouTube, setSyncingYouTube] = useState<boolean>(false);
   const [recommendationsNonce, setRecommendationsNonce] = useState<number>(0);
 
   const [mediaView, setMediaView] = useState<MediaViewMode>(initialSettings.mediaView);
@@ -293,6 +312,12 @@ export function App() {
     crossfade,
     crossfadeSessionPaused,
     isCrossfading,
+    remoteSession,
+    remoteQrMode,
+    remoteAccountLabel,
+    remoteAddedHistory,
+    qrJoinUrl,
+    qrOverlayVisible,
   });
   latestStateRef.current = {
     queueState,
@@ -312,7 +337,16 @@ export function App() {
     crossfade,
     crossfadeSessionPaused,
     isCrossfading,
+    remoteSession,
+    remoteQrMode,
+    remoteAccountLabel,
+    remoteAddedHistory,
+    qrJoinUrl,
+    qrOverlayVisible,
   };
+
+  const ensureQrSessionRef = useRef<() => void>(() => {});
+  const toggleQrOverlayRef = useRef<(visible?: boolean) => void>(() => {});
 
   const latestRecInputsRef = useRef({
     googleUser,
@@ -329,6 +363,19 @@ export function App() {
     recommendationReason,
   };
 
+  // Track per-account listening history so recommendations adapt like YouTube
+  useEffect(() => {
+    if (!currentTrack?.videoId) return;
+    const queryLabel =
+      currentTrack.artist && currentTrack.artist !== 'YouTube'
+        ? `${currentTrack.title} ${currentTrack.artist}`
+        : currentTrack.title;
+    recordPlayHistorySeed(
+      { videoId: currentTrack.videoId, query: queryLabel },
+      accountScope
+    );
+  }, [currentTrack?.videoId, currentTrack?.title, currentTrack?.artist, accountScope]);
+
   // Load account-seeded YouTube song recommendations below Recent Searches
   useEffect(() => {
     const ctrl = new AbortController();
@@ -341,18 +388,26 @@ export function App() {
         const snap = latestStateRef.current;
 
         let likedSeeds = loadAccountLikedSeeds(accountScope);
+        let accountQueries = loadAccountSeedQueries(accountScope);
         if (inputs.googleUser) {
           const token = loadValidAccessToken();
           if (token) {
-            const liveLikes = await fetchLikedSeedVideoIds(token);
-            if (!cancelled && liveLikes.length > 0) {
-              likedSeeds = liveLikes;
-              saveAccountLikedSeeds(liveLikes, accountScope);
+            const live = await fetchAccountYouTubeSeeds(token);
+            if (!cancelled) {
+              if (live.videoIds.length > 0) {
+                likedSeeds = live.videoIds;
+                saveAccountLikedSeeds(live.videoIds, accountScope);
+              }
+              if (live.queries.length > 0) {
+                accountQueries = live.queries;
+                saveAccountSeedQueries(live.queries, accountScope);
+              }
             }
           }
         }
         if (cancelled) return;
 
+        const playHistory = loadPlayHistorySeeds(accountScope);
         const seedPool: string[] = [];
         const addSeed = (id?: string) => {
           const clean = id?.trim();
@@ -362,18 +417,37 @@ export function App() {
 
         for (const id of likedSeeds) addSeed(id);
         addSeed(snap.currentTrack?.videoId);
+        for (const h of playHistory) addSeed(h.videoId);
         for (const item of snap.queueState.items) addSeed(item.videoId);
         for (const sq of inputs.savedQueues) {
           for (const item of sq.items) addSeed(item.videoId);
         }
 
+        const queryPool = Array.from(
+          new Set([
+            ...accountQueries,
+            ...inputs.recentSearches,
+            ...playHistory.map((h) => h.query),
+          ])
+        ).filter(Boolean);
+
         let selectedSeeds = seedPool.slice(0, 3);
-        if (seedPool.length > 1 && recommendationsNonce > 0) {
-          const offset = (recommendationsNonce * 2) % seedPool.length;
-          selectedSeeds = [
-            ...seedPool.slice(offset),
-            ...seedPool.slice(0, offset),
-          ].slice(0, 3);
+        let selectedQueries = queryPool.slice(0, 4);
+        if (recommendationsNonce > 0) {
+          if (seedPool.length > 1) {
+            const offset = (recommendationsNonce * 2) % seedPool.length;
+            selectedSeeds = [
+              ...seedPool.slice(offset),
+              ...seedPool.slice(0, offset),
+            ].slice(0, 3);
+          }
+          if (queryPool.length > 1) {
+            const qOffset = recommendationsNonce % queryPool.length;
+            selectedQueries = [
+              ...queryPool.slice(qOffset),
+              ...queryPool.slice(0, qOffset),
+            ].slice(0, 4);
+          }
         }
 
         const excludeVideoIds = Array.from(
@@ -388,9 +462,9 @@ export function App() {
         const data = await fetchAccountRecommendations(
           {
             seedVideoIds: selectedSeeds,
-            seedQueries: inputs.recentSearches.slice(0, 4),
+            seedQueries: selectedQueries,
             excludeVideoIds,
-            hasAccountLikes: likedSeeds.length > 0,
+            hasAccountLikes: likedSeeds.length > 0 || accountQueries.length > 0,
           },
           ctrl.signal
         );
@@ -523,6 +597,16 @@ export function App() {
         queueEnded: s.queueEnded,
         crossfade: s.crossfade,
         crossfadeSessionPaused: s.crossfadeSessionPaused,
+        qrJoinUrl: s.qrJoinUrl,
+        qrMode: s.remoteQrMode,
+        qrOverlayVisible: s.qrOverlayVisible,
+        qrAccountLabel: s.remoteAccountLabel,
+        remoteAddedCount: s.remoteAddedHistory.length,
+        remoteRecentItems: s.remoteAddedHistory.slice(0, 6).map((item) => ({
+          requestId: item.requestId,
+          title: item.track.title,
+          addedBy: item.addedBy,
+        })),
         updatedAt: Date.now(),
         senderId,
         ...override,
@@ -750,6 +834,12 @@ export function App() {
         case 'CMD_SET_AUDIO_MODE':
           setDedicatedAudioMode(msg.mode);
           break;
+        case 'CMD_ENSURE_QR':
+          ensureQrSessionRef.current();
+          break;
+        case 'CMD_TOGGLE_QR':
+          toggleQrOverlayRef.current(msg.visible);
+          break;
         case 'CMD_TRACK_ENDED':
           handleTrackEnded();
           break;
@@ -791,6 +881,11 @@ export function App() {
     queueEnded,
     crossfade,
     crossfadeSessionPaused,
+    qrJoinUrl,
+    remoteQrMode,
+    qrOverlayVisible,
+    remoteAccountLabel,
+    remoteAddedHistory.length,
   ]);
 
   // Monitor if Dedicated Display window was closed externally
@@ -1031,7 +1126,7 @@ export function App() {
       return next;
     });
     const curReason = latestRecInputsRef.current.recommendationReason;
-    if (!curReason || curReason === 'discover') {
+    if (curReason !== 'account-likes') {
       setRecommendationsNonce((n) => n + 1);
     }
   }, []);
@@ -1135,6 +1230,53 @@ export function App() {
     },
     [showToast]
   );
+
+  const handleSyncYouTubeRecommendations = useCallback(async () => {
+    if (!googleClientId) {
+      setShowAuthModal(true);
+      return;
+    }
+    setSyncingYouTube(true);
+    try {
+      let token = loadValidAccessToken();
+      let signedUser = googleUser;
+      if (!token) {
+        const res = await requestGoogleSignIn(googleClientId, {
+          includeYouTubeScope: true,
+        });
+        token = res.accessToken;
+        signedUser = res.user;
+        handleGoogleSignedIn(res.user);
+      }
+      let seeds = await fetchAccountYouTubeSeeds(token);
+      if (seeds.videoIds.length === 0 && seeds.queries.length === 0) {
+        const res = await requestGoogleSignIn(googleClientId, {
+          includeYouTubeScope: true,
+        });
+        signedUser = res.user;
+        handleGoogleSignedIn(res.user);
+        seeds = await fetchAccountYouTubeSeeds(res.accessToken);
+      }
+      if (seeds.videoIds.length === 0 && seeds.queries.length === 0) {
+        setShowAuthModal(true);
+        showToast('Enable YouTube Data API v3 or import a YouTube playlist to sync likes');
+        return;
+      }
+      const targetScope = signedUser ? `user:${signedUser.sub}` : accountScope;
+      if (seeds.videoIds.length > 0) {
+        saveAccountLikedSeeds(seeds.videoIds, targetScope);
+      }
+      if (seeds.queries.length > 0) {
+        saveAccountSeedQueries(seeds.queries, targetScope);
+      }
+      setRecommendationsNonce((n) => n + 1);
+      showToast('Synced YouTube likes & playlists for recommendations');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not sync YouTube account');
+    } finally {
+      setSyncingYouTube(false);
+    }
+  }, [accountScope, googleClientId, googleUser, handleGoogleSignedIn, showToast]);
 
   const handleSelectQueueTrack = useCallback((index: number) => {
     setQueueEnded(false);
@@ -1414,6 +1556,8 @@ export function App() {
   const handleStopRemoteSession = useCallback(async () => {
     const active = remoteSession;
     setRemoteSession(null);
+    setQrOverlayVisible(false);
+    setShowFloatingQr(false);
     if (remoteQrMode === 'fixed') {
       const existing = loadFixedRemoteSession(accountScope);
       if (existing) {
@@ -1427,10 +1571,7 @@ export function App() {
     showToast('Disconnected linked phones');
   }, [remoteSession, remoteQrMode, accountScope, showToast]);
 
-  const handleOpenLinkPhoneModal = useCallback(() => {
-    setShowLinkPhoneModal(true);
-    setRemoteError(null);
-
+  const ensureQrSessionActive = useCallback(() => {
     if (remoteSession) {
       if (remoteQrMode === 'fixed') {
         void ensureAndActivateFixed(
@@ -1476,7 +1617,58 @@ export function App() {
     accountScope,
     ensureAndActivateFixed,
     handleCreateRemoteSession,
+    buildRemoteSnapshotPayload,
   ]);
+
+  const handleToggleQrOverlay = useCallback(
+    (forcedVisible?: boolean) => {
+      const next =
+        typeof forcedVisible === 'boolean'
+          ? forcedVisible
+          : !latestStateRef.current.qrOverlayVisible;
+      if (next && !latestStateRef.current.remoteSession) {
+        ensureQrSessionActive();
+      }
+      setQrOverlayVisible(next);
+    },
+    [ensureQrSessionActive]
+  );
+
+  ensureQrSessionRef.current = ensureQrSessionActive;
+  toggleQrOverlayRef.current = handleToggleQrOverlay;
+
+  const handleOpenFloatingQr = useCallback(() => {
+    setShowFloatingQr(true);
+    ensureQrSessionActive();
+  }, [ensureQrSessionActive]);
+
+  const handleOpenQrPopoutWindow = useCallback(() => {
+    ensureQrSessionActive();
+    if (qrWinRef.current && !qrWinRef.current.closed) {
+      qrWinRef.current.focus();
+      broadcastSnapshot();
+      return;
+    }
+    const win = window.open(
+      '/qr',
+      'musique-qr-popout',
+      'width=460,height=660,menubar=no,toolbar=no,location=no,status=no'
+    );
+    if (!win) {
+      setShowFloatingQr(true);
+      showToast('Popup blocked — opened Floating QR Pop-Out instead');
+      return;
+    }
+    qrWinRef.current = win;
+    window.setTimeout(() => broadcastSnapshot(), 250);
+    showToast('Opened QR Pop-Out window for another display');
+  }, [ensureQrSessionActive, broadcastSnapshot, showToast]);
+
+  const handleOpenLinkPhoneModal = useCallback(() => {
+    setShowLinkPhoneModal(true);
+    setRemoteError(null);
+    ensureQrSessionActive();
+  }, [ensureQrSessionActive]);
 
   // Sync account-scoped Fixed vs Variable QR on initial mount & when switching accounts
   useEffect(() => {
@@ -1989,27 +2181,46 @@ export function App() {
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={handleOpenLinkPhoneModal}
-            title="Link a phone via QR code (search & add to queue only)"
-            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition cursor-pointer ${
-              remoteSession
-                ? 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/35 text-emerald-200'
-                : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/15 text-zinc-200'
-            }`}
-          >
-            {remoteSession && (
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
-            )}
-            <Smartphone className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden sm:inline">Link Phone</span>
-            {remoteAddedHistory.length > 0 && (
-              <span className="rounded-full bg-emerald-500/25 px-1.5 py-0.2 text-[10px] tabular-nums text-emerald-100">
-                {remoteAddedHistory.length}
-              </span>
-            )}
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={handleOpenLinkPhoneModal}
+              title="Link a phone via QR code (search & add to queue only)"
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition cursor-pointer ${
+                remoteSession
+                  ? 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/35 text-emerald-200'
+                  : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/15 text-zinc-200'
+              }`}
+            >
+              {remoteSession && (
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+              )}
+              <Smartphone className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">Link Phone</span>
+              {remoteAddedHistory.length > 0 && (
+                <span className="rounded-full bg-emerald-500/25 px-1.5 py-0.2 text-[10px] tabular-nums text-emerald-100">
+                  {remoteAddedHistory.length}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                showFloatingQr ? setShowFloatingQr(false) : handleOpenFloatingQr()
+              }
+              title="Pop out QR code (float inside app or send to another display)"
+              aria-label="Pop out QR code"
+              className={`inline-flex items-center gap-1 rounded-full border px-2 py-1 text-xs font-medium transition cursor-pointer ${
+                showFloatingQr
+                  ? 'bg-rose-500/20 border-rose-400/45 text-rose-100'
+                  : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/15 text-zinc-300'
+              }`}
+            >
+              <QrCode className="w-3.5 h-3.5 shrink-0" />
+              <ExternalLink className="w-3 h-3 shrink-0 hidden md:inline" />
+            </button>
+          </div>
 
           <button
             type="button"
@@ -2062,8 +2273,12 @@ export function App() {
                 recommendations={recommendations}
                 recommendationReason={recommendationReason}
                 recommendationsLoading={recommendationsLoading}
+                syncingYouTube={syncingYouTube}
                 onRefreshRecommendations={() =>
                   setRecommendationsNonce((n) => n + 1)
+                }
+                onSyncYouTubeRecommendations={() =>
+                  void handleSyncYouTubeRecommendations()
                 }
                 onOpenGoogleAuth={() => setShowAuthModal(true)}
                 onGoogleSignedIn={handleGoogleSignedIn}
@@ -2111,6 +2326,10 @@ export function App() {
                 crossfadeSessionPaused={crossfadeSessionPaused}
                 isCrossfading={isCrossfading}
                 isExternalFullscreen={isPopoutFullscreen}
+                qrOverlayVisible={qrOverlayVisible}
+                qrJoinUrl={qrJoinUrl}
+                qrMode={remoteQrMode}
+                remoteAddedCount={remoteAddedHistory.length}
                 stageSlotRef={stageSlotRef}
                 onTogglePlay={() => {
                   setQueueEnded(false);
@@ -2130,6 +2349,8 @@ export function App() {
                 onDedicatedAudioModeChange={handleDedicatedAudioModeChange}
                 onCycleRepeat={handleCycleRepeat}
                 onOpenCrossfade={() => setShowCrossfadeModal(true)}
+                onToggleQrOverlay={() => handleToggleQrOverlay()}
+                onOpenQrPopoutWindow={handleOpenQrPopoutWindow}
                 onToggleExternalFullscreen={() => void toggleExternalFullscreen()}
                 onReplayCurrent={() => {
                   setQueueEnded(false);
@@ -2197,8 +2418,12 @@ export function App() {
                 recommendations={recommendations}
                 recommendationReason={recommendationReason}
                 recommendationsLoading={recommendationsLoading}
+                syncingYouTube={syncingYouTube}
                 onRefreshRecommendations={() =>
                   setRecommendationsNonce((n) => n + 1)
+                }
+                onSyncYouTubeRecommendations={() =>
+                  void handleSyncYouTubeRecommendations()
                 }
                 onOpenGoogleAuth={() => setShowAuthModal(true)}
                 onGoogleSignedIn={handleGoogleSignedIn}
@@ -2237,6 +2462,10 @@ export function App() {
                 crossfadeSessionPaused={crossfadeSessionPaused}
                 isCrossfading={isCrossfading}
                 isExternalFullscreen={isPopoutFullscreen}
+                qrOverlayVisible={qrOverlayVisible}
+                qrJoinUrl={qrJoinUrl}
+                qrMode={remoteQrMode}
+                remoteAddedCount={remoteAddedHistory.length}
                 stageSlotRef={stageSlotRef}
                 onTogglePlay={() => {
                   setQueueEnded(false);
@@ -2256,6 +2485,8 @@ export function App() {
                 onDedicatedAudioModeChange={handleDedicatedAudioModeChange}
                 onCycleRepeat={handleCycleRepeat}
                 onOpenCrossfade={() => setShowCrossfadeModal(true)}
+                onToggleQrOverlay={() => handleToggleQrOverlay()}
+                onOpenQrPopoutWindow={handleOpenQrPopoutWindow}
                 onToggleExternalFullscreen={() => void toggleExternalFullscreen()}
                 onReplayCurrent={() => {
                   setQueueEnded(false);
@@ -2394,24 +2625,64 @@ export function App() {
               onPreloadStatusChange={setPreloadStatus}
             />
 
-            {/* Hover-only Fullscreen toggle for Floating Pop-Out */}
-            {isPopoutVisible && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  void toggleExternalFullscreen();
-                }}
-                title={isPopoutFullscreen ? 'Exit Fullscreen' : 'Fullscreen Pop-Out'}
-                aria-label={isPopoutFullscreen ? 'Exit Fullscreen' : 'Fullscreen Pop-Out'}
-                className="absolute top-2.5 right-2.5 z-40 rounded-lg bg-black/60 hover:bg-black/85 border border-white/15 p-1.5 text-zinc-200 backdrop-blur-md opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity duration-200 cursor-pointer"
+            {/* Synced QR Corner Overlay on Stage (Normal) and Floating Pop-Out */}
+            {qrOverlayVisible && (stageVisibleOnScreen || isPopoutVisible) && (
+              <div
+                className={`absolute bottom-3 z-40 ${
+                  isPopoutVisible ? 'left-3' : 'right-3'
+                }`}
               >
-                {isPopoutFullscreen ? (
-                  <Minimize2 className="w-4 h-4" />
-                ) : (
-                  <Maximize2 className="w-4 h-4" />
-                )}
-              </button>
+                <QrCornerOverlay
+                  joinUrl={qrJoinUrl}
+                  qrMode={remoteQrMode}
+                  compact={isPopoutVisible && !isPopoutFullscreen}
+                  addedCount={remoteAddedHistory.length}
+                  onClose={() => handleToggleQrOverlay(false)}
+                  onPopoutWindow={handleOpenQrPopoutWindow}
+                />
+              </div>
+            )}
+
+            {/* Floating Pop-Out Top-Right Controls: Show QR + Fullscreen */}
+            {isPopoutVisible && (
+              <div className="absolute top-2.5 right-2.5 z-40 flex items-center gap-1.5 opacity-80 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-200">
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleToggleQrOverlay();
+                  }}
+                  title={qrOverlayVisible ? 'Hide QR' : 'Show QR in Pop-Out'}
+                  aria-label={qrOverlayVisible ? 'Hide QR' : 'Show QR'}
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-medium backdrop-blur-md cursor-pointer ${
+                    qrOverlayVisible
+                      ? 'bg-emerald-500/25 border-emerald-400/50 text-emerald-100'
+                      : 'bg-black/65 hover:bg-black/85 border-white/15 text-zinc-200'
+                  }`}
+                >
+                  <QrCode className="w-3.5 h-3.5 shrink-0" />
+                  <span>{qrOverlayVisible ? 'Hide QR' : 'Show QR'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void toggleExternalFullscreen();
+                  }}
+                  title={isPopoutFullscreen ? 'Exit Fullscreen' : 'Fullscreen Pop-Out'}
+                  aria-label={isPopoutFullscreen ? 'Exit Fullscreen' : 'Fullscreen Pop-Out'}
+                  className="rounded-lg bg-black/65 hover:bg-black/85 border border-white/15 p-1.5 text-zinc-200 backdrop-blur-md cursor-pointer"
+                >
+                  {isPopoutFullscreen ? (
+                    <Minimize2 className="w-4 h-4" />
+                  ) : (
+                    <Maximize2 className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
             )}
           </div>
 
@@ -2462,6 +2733,19 @@ export function App() {
         onQrModeChange={(mode) => void handleChangeRemoteQrMode(mode)}
         onStartOrRotateSession={() => void handleCreateRemoteSession(remoteQrMode, accountScope)}
         onStopSession={() => void handleStopRemoteSession()}
+        onPopoutFloatingQr={handleOpenFloatingQr}
+        onOpenQrDisplayWindow={handleOpenQrPopoutWindow}
+      />
+
+      {/* Draggable In-App Floating QR Pop-Out */}
+      <FloatingQrPopout
+        open={showFloatingQr}
+        joinUrl={qrJoinUrl}
+        qrMode={remoteQrMode}
+        accountLabel={remoteAccountLabel}
+        addedCount={remoteAddedHistory.length}
+        onOpenWindow={handleOpenQrPopoutWindow}
+        onClose={() => setShowFloatingQr(false)}
       />
 
       {/* Google Sign-In & YouTube Library Modal */}

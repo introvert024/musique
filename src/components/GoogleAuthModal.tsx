@@ -54,6 +54,7 @@ export function GoogleAuthModal({
   const [playlistsLoading, setPlaylistsLoading] = useState(false);
   const [copiedOrigin, setCopiedOrigin] = useState(false);
   const [showClientOverride, setShowClientOverride] = useState(false);
+  const [syncYouTubeOnSignIn, setSyncYouTubeOnSignIn] = useState(true);
 
   if (!open) return null;
 
@@ -344,10 +345,25 @@ export function GoogleAuthModal({
                 </button>
               )}
 
+              <label className="flex items-start gap-2.5 rounded-xl bg-white/[0.03] border border-white/10 p-3 text-[11px] text-zinc-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={syncYouTubeOnSignIn}
+                  onChange={(e) => setSyncYouTubeOnSignIn(e.target.checked)}
+                  className="mt-0.5 accent-rose-500 cursor-pointer"
+                />
+                <span>
+                  <strong className="text-white block">
+                    Include YouTube Likes &amp; Playlists
+                  </strong>
+                  Personalized song suggestions below Recent Searches + import your playlists.
+                </span>
+              </label>
+
               <button
                 type="button"
                 disabled={loading}
-                onClick={() => void handleSignIn(false)}
+                onClick={() => void handleSignIn(syncYouTubeOnSignIn)}
                 className="w-full inline-flex items-center justify-center gap-2.5 rounded-xl bg-white hover:bg-zinc-100 text-zinc-900 font-semibold py-2.5 text-sm shadow-lg transition cursor-pointer disabled:opacity-50"
               >
                 {loading ? (

@@ -13,6 +13,7 @@ import {
   Pause,
   PictureInPicture2,
   Play,
+  QrCode,
   Repeat,
   Repeat1,
   RotateCcw,
@@ -29,8 +30,10 @@ import type {
   DisplayTarget,
   MediaViewMode,
   QueueItem,
+  RemoteQrMode,
   RepeatMode,
 } from '../../shared/types.js';
+import { QrCornerOverlay } from './QrCodeVisual.js';
 
 interface StagePaneProps {
   currentTrack: QueueItem | null;
@@ -56,6 +59,10 @@ interface StagePaneProps {
   crossfadeSessionPaused: boolean;
   isCrossfading: boolean;
   isExternalFullscreen?: boolean;
+  qrOverlayVisible?: boolean;
+  qrJoinUrl?: string;
+  qrMode?: RemoteQrMode;
+  remoteAddedCount?: number;
   stageSlotRef: RefObject<HTMLDivElement | null>;
   onTogglePlay: () => void;
   onPrev: () => void;
@@ -71,6 +78,8 @@ interface StagePaneProps {
   onReplayQueue: () => void;
   onReplayCurrent: () => void;
   onOpenCrossfade: () => void;
+  onToggleQrOverlay: () => void;
+  onOpenQrPopoutWindow: () => void;
   onToggleExternalFullscreen?: () => void;
 }
 
@@ -98,6 +107,10 @@ export function StagePane({
   crossfadeSessionPaused,
   isCrossfading,
   isExternalFullscreen = false,
+  qrOverlayVisible = false,
+  qrJoinUrl = '',
+  qrMode = 'fixed',
+  remoteAddedCount = 0,
   stageSlotRef,
   onTogglePlay,
   onPrev,
@@ -113,6 +126,8 @@ export function StagePane({
   onReplayQueue,
   onReplayCurrent,
   onOpenCrossfade,
+  onToggleQrOverlay,
+  onOpenQrPopoutWindow,
   onToggleExternalFullscreen,
 }: StagePaneProps) {
   const effectiveDuration = duration || currentTrack?.durationSeconds || 0;
@@ -325,6 +340,24 @@ export function StagePane({
                 : 'Crossfade'}
             </span>
           </button>
+
+          <button
+            type="button"
+            onClick={onToggleQrOverlay}
+            title={
+              qrOverlayVisible
+                ? 'Hide QR code from display'
+                : 'Show QR code on display so phones can scan and add songs'
+            }
+            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium border transition cursor-pointer ${
+              qrOverlayVisible
+                ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-100'
+                : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-zinc-300'
+            }`}
+          >
+            <QrCode className="w-3.5 h-3.5 text-emerald-400" />
+            <span>{qrOverlayVisible ? 'Hide QR' : 'Show QR'}</span>
+          </button>
         </div>
       </div>
 
@@ -495,6 +528,19 @@ export function StagePane({
                   </button>
                 )}
               </div>
+            </div>
+          )}
+
+          {/* QR Overlay on Stage when player host is absent or externalized */}
+          {qrOverlayVisible && (!currentTrack || isExternalDisplay) && (
+            <div className="absolute bottom-3 right-3 z-40">
+              <QrCornerOverlay
+                joinUrl={qrJoinUrl}
+                qrMode={qrMode}
+                addedCount={remoteAddedCount}
+                onClose={onToggleQrOverlay}
+                onPopoutWindow={onOpenQrPopoutWindow}
+              />
             </div>
           )}
         </div>

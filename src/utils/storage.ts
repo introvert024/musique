@@ -22,6 +22,8 @@ const STORAGE_KEYS = {
   remoteSession: 'musique.remoteSession.v1',
   remoteQrMode: 'musique.remoteQrMode.v1',
   likedSeeds: 'musique.likedSeeds.v1',
+  accountSeedQueries: 'musique.accountQueries.v1',
+  playHistory: 'musique.playHistory.v1',
 } as const;
 
 export interface PersistedSettings {
@@ -327,8 +329,81 @@ export function saveAccountLikedSeeds(
   try {
     const deduped = Array.from(
       new Set(videoIds.map((id) => id.trim()).filter(Boolean))
+    ).slice(0, 16);
+    localStorage.setItem(key, JSON.stringify(deduped));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadAccountSeedQueries(accountScope?: string): string[] {
+  const key = scopedKey(STORAGE_KEYS.accountSeedQueries, accountScope);
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((q): q is string => typeof q === 'string' && q.trim().length > 0)
+      .slice(0, 12);
+  } catch {
+    return [];
+  }
+}
+
+export function saveAccountSeedQueries(
+  queries: string[],
+  accountScope?: string
+): void {
+  const key = scopedKey(STORAGE_KEYS.accountSeedQueries, accountScope);
+  try {
+    const deduped = Array.from(
+      new Set(queries.map((q) => q.trim()).filter(Boolean))
     ).slice(0, 12);
     localStorage.setItem(key, JSON.stringify(deduped));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export interface PlayedSeedEntry {
+  videoId: string;
+  query: string;
+}
+
+export function loadPlayHistorySeeds(accountScope?: string): PlayedSeedEntry[] {
+  const key = scopedKey(STORAGE_KEYS.playHistory, accountScope);
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (x): x is PlayedSeedEntry =>
+          Boolean(x) &&
+          typeof x.videoId === 'string' &&
+          typeof x.query === 'string'
+      )
+      .slice(0, 16);
+  } catch {
+    return [];
+  }
+}
+
+export function recordPlayHistorySeed(
+  entry: PlayedSeedEntry,
+  accountScope?: string
+): void {
+  if (!entry.videoId.trim()) return;
+  const key = scopedKey(STORAGE_KEYS.playHistory, accountScope);
+  try {
+    const current = loadPlayHistorySeeds(accountScope);
+    const next = [
+      entry,
+      ...current.filter((item) => item.videoId !== entry.videoId),
+    ].slice(0, 16);
+    localStorage.setItem(key, JSON.stringify(next));
   } catch {
     // Ignore storage quota errors
   }
