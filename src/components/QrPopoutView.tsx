@@ -1,14 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Check,
-  Copy,
   Disc3,
   Maximize2,
   Minimize2,
-  Monitor,
-  Pin,
-  ShieldCheck,
-  Shuffle,
   Smartphone,
 } from 'lucide-react';
 import type { SyncPlaybackSnapshot } from '../../shared/types.js';
@@ -30,7 +24,6 @@ export function QrPopoutView() {
   const [snapshot, setSnapshot] = useState<SyncPlaybackSnapshot | null>(() =>
     loadSyncSnapshot()
   );
-  const [copied, setCopied] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   useEffect(() => {
@@ -85,22 +78,9 @@ export function QrPopoutView() {
   }, [senderId]);
 
   const joinUrl = snapshot?.qrJoinUrl || '';
-  const qrMode = snapshot?.qrMode || 'fixed';
-  const accountLabel = snapshot?.qrAccountLabel || 'Guest Profile';
   const addedCount = snapshot?.remoteAddedCount ?? 0;
   const recentItems = snapshot?.remoteRecentItems ?? [];
   const nowPlaying = snapshot?.currentTrack ?? null;
-
-  const handleCopy = async () => {
-    if (!joinUrl) return;
-    try {
-      await navigator.clipboard.writeText(joinUrl);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
-    } catch {
-      // Ignore clipboard failures
-    }
-  };
 
   return (
     <div
@@ -147,52 +127,6 @@ export function QrPopoutView() {
         <div className="mx-auto w-64 h-64 sm:w-72 sm:h-72 rounded-3xl bg-white p-4 shadow-2xl">
           <QrCodeGraphic value={joinUrl} size={320} />
         </div>
-
-        {/* Badges */}
-        <div className="flex flex-wrap items-center justify-center gap-2 text-[11px]">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-1 text-emerald-200">
-            <ShieldCheck className="w-3.5 h-3.5" />
-            <span>Add-only access</span>
-          </span>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.06] border border-white/10 px-2.5 py-1 text-zinc-300">
-            {qrMode === 'fixed' ? (
-              <>
-                <Pin className="w-3.5 h-3.5 text-rose-300" />
-                <span>Fixed QR • {accountLabel}</span>
-              </>
-            ) : (
-              <>
-                <Shuffle className="w-3.5 h-3.5 text-amber-300" />
-                <span>Session QR</span>
-              </>
-            )}
-          </span>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.06] border border-white/10 px-2.5 py-1 text-zinc-300">
-            <Monitor className="w-3.5 h-3.5 text-sky-300" />
-            <span>Synced with Host</span>
-          </span>
-        </div>
-
-        {/* Invite link + copy */}
-        {joinUrl && (
-          <div className="flex items-center gap-1.5">
-            <code className="flex-1 truncate rounded-xl bg-black/50 px-3 py-2 text-[11px] text-zinc-300 border border-white/10 text-left">
-              {joinUrl}
-            </code>
-            <button
-              type="button"
-              onClick={() => void handleCopy()}
-              className="inline-flex items-center gap-1 rounded-xl bg-white/10 hover:bg-white/15 px-3 py-2 text-xs font-medium text-zinc-100 cursor-pointer shrink-0"
-            >
-              {copied ? (
-                <Check className="w-3.5 h-3.5 text-emerald-400" />
-              ) : (
-                <Copy className="w-3.5 h-3.5" />
-              )}
-              <span>{copied ? 'Copied' : 'Copy'}</span>
-            </button>
-          </div>
-        )}
 
         {/* Live Now Playing & Phone Requests */}
         <div className="rounded-2xl border border-white/10 bg-black/35 p-3 text-left space-y-2">
