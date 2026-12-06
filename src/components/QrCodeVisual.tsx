@@ -81,7 +81,8 @@ export function QrCornerOverlay({
       <div
         onMouseDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full h-full flex flex-col items-center justify-center bg-[#07070d]/92 backdrop-blur-xl text-zinc-100 select-none p-4 sm:p-8"
+        style={{ containerType: 'size' }}
+        className="relative w-full h-full flex flex-col items-center justify-center bg-[#07070d]/92 backdrop-blur-xl text-zinc-100 select-none overflow-hidden p-3 sm:p-6"
       >
         <div className="absolute top-3 left-3 flex items-center gap-1.5 opacity-60 hover:opacity-100 focus-within:opacity-100 transition-opacity">
           <button
@@ -109,13 +110,13 @@ export function QrCornerOverlay({
         <div className="flex flex-col items-center text-center max-w-full">
           <p
             className={`font-display font-bold text-white tracking-tight ${
-              compact ? 'text-sm sm:text-base mb-2' : 'text-xl sm:text-3xl mb-1.5'
+              compact ? 'text-sm sm:text-base mb-1.5' : 'text-lg sm:text-2xl md:text-3xl mb-1'
             }`}
           >
             Scan to Request a Song
           </p>
           {!compact && (
-            <p className="text-xs sm:text-sm text-zinc-400 mb-5 max-w-md">
+            <p className="text-xs sm:text-sm text-zinc-400 mb-3 sm:mb-5 max-w-md">
               Search and add songs from your phone.
             </p>
           )}
@@ -123,15 +124,15 @@ export function QrCornerOverlay({
           <div
             className={`rounded-3xl bg-white shadow-[0_24px_80px_rgba(0,0,0,0.85)] ring-4 ring-emerald-400/35 ${
               compact
-                ? 'w-[min(56vmin,190px)] h-[min(56vmin,190px)] p-2.5'
-                : 'w-[min(58vmin,340px)] h-[min(58vmin,340px)] p-4'
+                ? 'w-[min(52cqh,52cqw,200px)] h-[min(52cqh,52cqw,200px)] p-2'
+                : 'w-[min(56cqh,56cqw,400px)] h-[min(56cqh,56cqw,400px)] p-3 sm:p-4'
             }`}
           >
             <QrCodeGraphic value={joinUrl} size={compact ? 280 : 440} />
           </div>
 
           {addedCount > 0 && (
-            <div className="mt-4 inline-flex items-center rounded-full bg-emerald-500/15 border border-emerald-400/35 px-3 py-1 text-xs font-semibold text-emerald-200 tabular-nums">
+            <div className="mt-3 inline-flex items-center rounded-full bg-emerald-500/15 border border-emerald-400/35 px-3 py-1 text-xs font-semibold text-emerald-200 tabular-nums">
               +{addedCount} added
             </div>
           )}

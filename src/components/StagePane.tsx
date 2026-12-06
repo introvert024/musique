@@ -572,14 +572,14 @@ export function StagePane({
           {qrOverlayVisible && (!currentTrack || isExternalDisplay) && (
             <div
               className={
-                qrOverlayLayout === 'fullscreen'
+                !isExternalDisplay && qrOverlayLayout === 'fullscreen'
                   ? 'absolute inset-0 z-40'
                   : 'absolute bottom-3 right-3 z-40'
               }
             >
               <QrCornerOverlay
                 joinUrl={qrJoinUrl}
-                layout={qrOverlayLayout}
+                layout={isExternalDisplay ? 'corner' : qrOverlayLayout}
                 addedCount={remoteAddedCount}
                 onClose={onToggleQrOverlay}
                 onPopoutWindow={onOpenQrPopoutWindow}
