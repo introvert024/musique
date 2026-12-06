@@ -21,7 +21,7 @@ export function PublicQueueOverlay({
   compact = false,
   onClose,
 }: PublicQueueOverlayProps) {
-  const maxVisible = compact ? 3 : 4;
+  const maxVisible = compact ? 2 : 4;
   const visibleItems = items.slice(0, maxVisible);
   const remainingCount = Math.max(0, totalUpcoming - visibleItems.length);
 
@@ -30,10 +30,14 @@ export function PublicQueueOverlay({
       onMouseDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
       className={`rounded-2xl border border-white/15 bg-[#0b0b14]/90 backdrop-blur-md shadow-[0_18px_50px_rgba(0,0,0,0.85)] text-zinc-100 select-none ${
-        compact ? 'w-[186px] p-2' : 'w-[258px] sm:w-[296px] p-3'
+        compact ? 'w-[178px] p-2' : 'w-[258px] sm:w-[296px] p-3'
       }`}
     >
-      <div className="flex items-center justify-between gap-2 mb-2">
+      <div
+        className={`flex items-center justify-between gap-2 ${
+          compact ? 'mb-1.5' : 'mb-2'
+        }`}
+      >
         <div className="flex items-center gap-1.5 min-w-0">
           <ListMusic className="w-3.5 h-3.5 text-rose-400 shrink-0" />
           <span className="text-[10px] font-semibold uppercase tracking-wider text-rose-300 truncate">
@@ -74,7 +78,7 @@ export function PublicQueueOverlay({
           No upcoming songs in queue
         </p>
       ) : (
-        <ul className="space-y-1.5">
+        <ul className={compact ? 'space-y-1' : 'space-y-1.5'}>
           {visibleItems.map((item, idx) => {
             const isNext = idx === 0;
             const durationLabel =
@@ -86,7 +90,9 @@ export function PublicQueueOverlay({
             return (
               <li
                 key={`${item.queueItemId}-${idx}`}
-                className={`flex items-center gap-2 rounded-xl border px-2 py-1.5 ${
+                className={`flex items-center gap-2 rounded-xl border px-2 ${
+                  compact ? 'py-1' : 'py-1.5'
+                } ${
                   isNext
                     ? 'bg-rose-500/12 border-rose-400/30'
                     : 'bg-white/[0.04] border-white/[0.07]'
