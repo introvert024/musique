@@ -522,14 +522,21 @@ export function StackedMashupTimeline({
                 </div>
               )}
 
-              {/* Lane 1 Label Badge */}
-              <div className="relative z-10 ml-2 px-1.5 py-0.5 rounded bg-black/75 border border-rose-400/35 text-[10px] font-semibold text-rose-100 truncate max-w-[70%] pointer-events-none">
-                <span className="text-rose-400 font-bold mr-1">1 •</span>
-                {outgoing.title}
-                <span className="text-zinc-400 font-mono ml-1.5">
-                  (0:00 → {formatDuration(timeline.crossfadeStartSet)})
-                </span>
-              </div>
+              {/* Lane 1 Waveform end */}
+            </div>
+
+            {/* Lane 1 Label Badge pinned inside visible region to the left of Mix-Out */}
+            <div
+              className="pointer-events-none absolute top-1/2 -translate-y-1/2 z-10 px-1.5 py-0.5 rounded bg-black/80 border border-rose-400/35 text-[10px] font-semibold text-rose-100 truncate max-w-[52%]"
+              style={{
+                left: `${clamp(deck1LeftPct < 0 ? 1.5 : deck1LeftPct + 1.2, 1.5, 48)}%`,
+              }}
+            >
+              <span className="text-rose-400 font-bold mr-1">1 •</span>
+              {outgoing.title}
+              <span className="text-zinc-400 font-mono ml-1.5">
+                (0:00 → {formatDuration(timeline.crossfadeStartSet)})
+              </span>
             </div>
 
             {/* Draggable Glowing Rose MIX-OUT Edge Handle */}
@@ -680,21 +687,23 @@ export function StackedMashupTimeline({
                 </div>
               )}
 
-              {/* Lane 2 Label Badge aligned at active drop zone */}
-              <div
-                className="relative z-10 px-1.5 py-0.5 rounded bg-black/75 border border-emerald-400/35 text-[10px] font-semibold text-emerald-100 truncate max-w-[75%] pointer-events-none flex items-center gap-1"
-                style={{
-                  marginLeft: `${clamp(deck2DropRatio * 100 + 1, 2, 65)}%`,
-                }}
-              >
-                <MoveHorizontal className="w-3 h-3 text-emerald-400 shrink-0" />
-                <span className="text-emerald-400 font-bold">2 •</span>
-                <span className="truncate">{incoming.title}</span>
-                <span className="text-zinc-400 font-mono shrink-0">
-                  ({formatDuration(timeline.crossfadeStartSet)} →{' '}
-                  {formatDuration(timeline.track2EndSet)})
-                </span>
-              </div>
+              {/* Lane 2 Waveform Clip End Marker for Track 3 only when end fits inside view */}
+            </div>
+
+            {/* Lane 2 Label Badge anchored cleanly right after Entry Cue on the visible lane */}
+            <div
+              className="pointer-events-none absolute top-1/2 -translate-y-1/2 z-10 px-1.5 py-0.5 rounded bg-black/80 border border-emerald-400/35 text-[10px] font-semibold text-emerald-100 truncate max-w-[56%] flex items-center gap-1"
+              style={{
+                left: `${clamp(blendLeftPct + 1.2, 2, 68)}%`,
+              }}
+            >
+              <MoveHorizontal className="w-3 h-3 text-emerald-400 shrink-0" />
+              <span className="text-emerald-400 font-bold">2 •</span>
+              <span className="truncate">{incoming.title}</span>
+              <span className="text-zinc-400 font-mono shrink-0">
+                ({formatDuration(timeline.crossfadeStartSet)} →{' '}
+                {formatDuration(timeline.track2EndSet)})
+              </span>
             </div>
 
             {/* Glowing Emerald DROP-IN Cue Handle aligned right under Deck 1 Mix-Out */}
@@ -721,17 +730,20 @@ export function StackedMashupTimeline({
               </span>
             </div>
 
-            {/* Upcoming Song #3 Marker (if another track follows Deck 2) */}
-            {followingTrack && (
-              <div
-                className="pointer-events-none absolute top-1 bottom-1 right-1 z-20 flex items-center"
-              >
-                <span className="rounded bg-black/80 border border-white/15 px-1.5 py-0.5 text-[9px] font-mono text-zinc-300 whitespace-nowrap">
-                  Next: <strong className="text-white">{followingTrack.title.slice(0, 18)}</strong> @{' '}
-                  {formatDuration(timeline.track2EndSet)}
-                </span>
-              </div>
-            )}
+            {/* Upcoming Song #3 Marker (only rendered when Track 2 end falls inside visible viewport) */}
+            {followingTrack &&
+              toPct(timeline.track2EndSet) >= 18 &&
+              toPct(timeline.track2EndSet) <= 101 && (
+                <div
+                  className="pointer-events-none absolute top-1 bottom-1 z-20 -translate-x-full pr-1 flex items-center"
+                  style={{ left: `${Math.min(99.5, toPct(timeline.track2EndSet))}%` }}
+                >
+                  <span className="rounded bg-black/85 border border-white/15 px-1.5 py-0.5 text-[9px] font-mono text-zinc-300 whitespace-nowrap">
+                    Next: <strong className="text-white">{followingTrack.title.slice(0, 16)}</strong> @{' '}
+                    {formatDuration(timeline.track2EndSet)}
+                  </span>
+                </div>
+              )}
           </div>
         </div>
 

@@ -488,6 +488,14 @@ export function MashupTransitionModal({
     () => buildWaveformBars(incoming ? `${incoming.videoId}-${incoming.title}` : 'deck2', 46),
     [incoming]
   );
+  const timelineDeck1Bars = useMemo(
+    () => buildWaveformBars(outgoing ? `${outgoing.videoId}-${outgoing.title}-tl` : 'tl1', 180),
+    [outgoing]
+  );
+  const timelineDeck2Bars = useMemo(
+    () => buildWaveformBars(incoming ? `${incoming.videoId}-${incoming.title}-tl` : 'tl2', 180),
+    [incoming]
+  );
 
   const effectiveFadeCurve: CrossfadeCurve = useCustomCurve
     ? fadeCurveOverride
@@ -842,8 +850,8 @@ export function MashupTransitionModal({
             outgoing={outgoing}
             incoming={incoming}
             followingTrack={followingTrack}
-            deck1Bars={deck1Bars}
-            deck2Bars={deck2Bars}
+            deck1Bars={timelineDeck1Bars}
+            deck2Bars={timelineDeck2Bars}
             outgoingDuration={outgoingMaxSeconds}
             incomingDuration={incomingMaxSeconds}
             mixOutSeconds={displayedOutSeconds}
@@ -1041,12 +1049,12 @@ export function MashupTransitionModal({
                   />
                   <circle cx="60" cy="21" r="2.8" fill="#38bdf8" />
                 </svg>
-                <div className="flex items-center justify-between text-[9px] font-semibold uppercase tracking-wider px-0.5 mt-0.5">
-                  <span className="text-rose-300">Deck 1</span>
-                  <span className="text-sky-300">
+                <div className="flex items-center justify-between gap-1 text-[8.5px] font-semibold uppercase tracking-wide px-0.5 mt-1">
+                  <span className="text-rose-300 whitespace-nowrap shrink-0">D1</span>
+                  <span className="text-sky-300 truncate text-center">
                     {CROSSFADE_CURVE_LABELS[effectiveFadeCurve]}
                   </span>
-                  <span className="text-emerald-300">Deck 2</span>
+                  <span className="text-emerald-300 whitespace-nowrap shrink-0">D2</span>
                 </div>
               </div>
 
