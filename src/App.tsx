@@ -35,6 +35,7 @@ import type {
   DisplayTarget,
   GoogleUserProfile,
   MediaViewMode,
+  QrOverlayLayout,
   QueueItem,
   QueueMixTransition,
   RecommendationsResponse,
@@ -155,6 +156,7 @@ export function App() {
   );
   const [showLinkPhoneModal, setShowLinkPhoneModal] = useState<boolean>(false);
   const [qrOverlayVisible, setQrOverlayVisible] = useState<boolean>(false);
+  const [qrOverlayLayout, setQrOverlayLayout] = useState<QrOverlayLayout>('corner');
   const [showFloatingQr, setShowFloatingQr] = useState<boolean>(false);
   const [remoteLoading, setRemoteLoading] = useState<boolean>(false);
   const [remoteError, setRemoteError] = useState<string | null>(null);
@@ -324,6 +326,7 @@ export function App() {
     remoteAddedHistory,
     qrJoinUrl,
     qrOverlayVisible,
+    qrOverlayLayout,
   });
   latestStateRef.current = {
     queueState,
@@ -349,6 +352,7 @@ export function App() {
     remoteAddedHistory,
     qrJoinUrl,
     qrOverlayVisible,
+    qrOverlayLayout,
   };
 
   const ensureQrSessionRef = useRef<() => void>(() => {});
@@ -606,6 +610,7 @@ export function App() {
         qrJoinUrl: s.qrJoinUrl,
         qrMode: s.remoteQrMode,
         qrOverlayVisible: s.qrOverlayVisible,
+        qrOverlayLayout: s.qrOverlayLayout,
         qrAccountLabel: s.remoteAccountLabel,
         remoteAddedCount: s.remoteAddedHistory.length,
         remoteRecentItems: s.remoteAddedHistory.slice(0, 6).map((item) => ({
@@ -890,6 +895,7 @@ export function App() {
           ensureQrSessionRef.current();
           break;
         case 'CMD_TOGGLE_QR':
+          if (msg.layout) setQrOverlayLayout(msg.layout);
           toggleQrOverlayRef.current(msg.visible);
           break;
         case 'CMD_TRACK_ENDED':
@@ -936,6 +942,7 @@ export function App() {
     qrJoinUrl,
     remoteQrMode,
     qrOverlayVisible,
+    qrOverlayLayout,
     remoteAccountLabel,
     remoteAddedHistory.length,
   ]);
@@ -1741,6 +1748,19 @@ export function App() {
     [ensureQrSessionActive]
   );
 
+  const handleChangeQrOverlayLayout = useCallback(
+    (layout: QrOverlayLayout) => {
+      setQrOverlayLayout(layout);
+      if (!latestStateRef.current.qrOverlayVisible) {
+        if (!latestStateRef.current.remoteSession) {
+          ensureQrSessionActive();
+        }
+        setQrOverlayVisible(true);
+      }
+    },
+    [ensureQrSessionActive]
+  );
+
   ensureQrSessionRef.current = ensureQrSessionActive;
   toggleQrOverlayRef.current = handleToggleQrOverlay;
 
@@ -2447,6 +2467,7 @@ export function App() {
                 isCrossfading={isCrossfading}
                 isExternalFullscreen={isPopoutFullscreen}
                 qrOverlayVisible={qrOverlayVisible}
+                qrOverlayLayout={qrOverlayLayout}
                 qrJoinUrl={qrJoinUrl}
                 remoteAddedCount={remoteAddedHistory.length}
                 stageSlotRef={stageSlotRef}
@@ -2469,6 +2490,7 @@ export function App() {
                 onCycleRepeat={handleCycleRepeat}
                 onOpenCrossfade={() => setShowCrossfadeModal(true)}
                 onToggleQrOverlay={() => handleToggleQrOverlay()}
+                onQrOverlayLayoutChange={handleChangeQrOverlayLayout}
                 onOpenQrPopoutWindow={handleOpenQrPopoutWindow}
                 onToggleExternalFullscreen={() => void toggleExternalFullscreen()}
                 onReplayCurrent={() => {
@@ -2588,6 +2610,7 @@ export function App() {
                 isCrossfading={isCrossfading}
                 isExternalFullscreen={isPopoutFullscreen}
                 qrOverlayVisible={qrOverlayVisible}
+                qrOverlayLayout={qrOverlayLayout}
                 qrJoinUrl={qrJoinUrl}
                 remoteAddedCount={remoteAddedHistory.length}
                 stageSlotRef={stageSlotRef}
@@ -2610,6 +2633,7 @@ export function App() {
                 onCycleRepeat={handleCycleRepeat}
                 onOpenCrossfade={() => setShowCrossfadeModal(true)}
                 onToggleQrOverlay={() => handleToggleQrOverlay()}
+                onQrOverlayLayoutChange={handleChangeQrOverlayLayout}
                 onOpenQrPopoutWindow={handleOpenQrPopoutWindow}
                 onToggleExternalFullscreen={() => void toggleExternalFullscreen()}
                 onReplayCurrent={() => {
@@ -2756,15 +2780,20 @@ export function App() {
               onPreloadStatusChange={setPreloadStatus}
             />
 
-            {/* Synced QR Corner Overlay on Stage (Normal) and Floating Pop-Out */}
+            {/* Synced QR Overlay on Stage (Normal) and Floating Pop-Out */}
             {qrOverlayVisible && (stageVisibleOnScreen || isPopoutVisible) && (
               <div
-                className={`absolute bottom-3 z-40 ${
-                  isPopoutVisible ? 'left-3' : 'right-3'
-                }`}
+                className={
+                  qrOverlayLayout === 'fullscreen'
+                    ? 'absolute inset-0 z-40'
+                    : `absolute bottom-3 z-40 ${
+                        isPopoutVisible ? 'left-3' : 'right-3'
+                      }`
+                }
               >
                 <QrCornerOverlay
                   joinUrl={qrJoinUrl}
+                  layout={qrOverlayLayout}
                   compact={isPopoutVisible && !isPopoutFullscreen}
                   addedCount={remoteAddedHistory.length}
                   onClose={() => handleToggleQrOverlay(false)}
@@ -2775,7 +2804,7 @@ export function App() {
 
             {/* Floating Pop-Out Top-Right Controls: Fullscreen */}
             {isPopoutVisible && (
-              <div className="absolute top-2.5 right-2.5 z-40 flex items-center gap-1.5 opacity-80 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-200">
+              <div className="absolute top-2.5 right-2.5 z-50 flex items-center gap-1.5 opacity-80 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-200">
                 <button
                   type="button"
                   onMouseDown={(e) => e.stopPropagation()}

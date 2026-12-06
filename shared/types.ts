@@ -126,6 +126,7 @@ export interface SyncPlaybackSnapshot {
   qrJoinUrl?: string;
   qrMode?: RemoteQrMode;
   qrOverlayVisible?: boolean;
+  qrOverlayLayout?: QrOverlayLayout;
   qrAccountLabel?: string;
   remoteAddedCount?: number;
   remoteRecentItems?: Array<{
@@ -154,10 +155,11 @@ export type SyncMessage =
   | { type: 'CMD_SET_AUDIO_MODE'; senderId: string; mode: DedicatedAudioMode }
   | { type: 'CMD_TOGGLE_FULLSCREEN'; senderId: string }
   | { type: 'CMD_ENSURE_QR'; senderId: string }
-  | { type: 'CMD_TOGGLE_QR'; senderId: string; visible?: boolean }
+  | { type: 'CMD_TOGGLE_QR'; senderId: string; visible?: boolean; layout?: QrOverlayLayout }
   | { type: 'CMD_TRACK_ENDED'; senderId: string };
 
 export type RemoteQrMode = 'fixed' | 'variable';
+export type QrOverlayLayout = 'corner' | 'fullscreen';
 
 export interface RemoteSessionCredentials {
   sessionId: string;

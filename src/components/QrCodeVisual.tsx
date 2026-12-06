@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { ExternalLink, Loader2, X } from 'lucide-react';
+import type { QrOverlayLayout } from '../../shared/types.js';
 
 export function QrCodeGraphic({
   value,
@@ -56,6 +57,7 @@ export function QrCodeGraphic({
 
 interface QrCornerOverlayProps {
   joinUrl: string;
+  layout?: QrOverlayLayout;
   compact?: boolean;
   addedCount?: number;
   onClose: () => void;
@@ -64,14 +66,80 @@ interface QrCornerOverlayProps {
 
 /**
  * Clean, high-contrast scannable QR card anchored on Stage, Floating Pop-Out, or Dedicated Display.
+ * Supports either a small bottom corner card ('corner') or a full-screen overlay ('fullscreen').
  */
 export function QrCornerOverlay({
   joinUrl,
+  layout = 'corner',
   compact = false,
   addedCount = 0,
   onClose,
   onPopoutWindow,
 }: QrCornerOverlayProps) {
+  if (layout === 'fullscreen') {
+    return (
+      <div
+        onMouseDown={(e) => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
+        className="relative w-full h-full flex flex-col items-center justify-center bg-[#07070d]/92 backdrop-blur-xl text-zinc-100 select-none p-4 sm:p-8"
+      >
+        <div className="absolute top-3 left-3 flex items-center gap-1.5 opacity-60 hover:opacity-100 focus-within:opacity-100 transition-opacity">
+          <button
+            type="button"
+            onClick={onClose}
+            title="Hide QR overlay"
+            aria-label="Hide QR overlay"
+            className="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 p-1.5 text-zinc-200 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+          {onPopoutWindow && !compact && (
+            <button
+              type="button"
+              onClick={onPopoutWindow}
+              title="Open QR in separate window for another display"
+              aria-label="Open QR in separate window"
+              className="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 p-1.5 text-zinc-200 cursor-pointer"
+            >
+              <ExternalLink className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-col items-center text-center max-w-full">
+          <p
+            className={`font-display font-bold text-white tracking-tight ${
+              compact ? 'text-sm sm:text-base mb-2' : 'text-xl sm:text-3xl mb-1.5'
+            }`}
+          >
+            Scan to Request a Song
+          </p>
+          {!compact && (
+            <p className="text-xs sm:text-sm text-zinc-400 mb-5 max-w-md">
+              Search and add songs from your phone.
+            </p>
+          )}
+
+          <div
+            className={`rounded-3xl bg-white shadow-[0_24px_80px_rgba(0,0,0,0.85)] ring-4 ring-emerald-400/35 ${
+              compact
+                ? 'w-[min(56vmin,190px)] h-[min(56vmin,190px)] p-2.5'
+                : 'w-[min(58vmin,340px)] h-[min(58vmin,340px)] p-4'
+            }`}
+          >
+            <QrCodeGraphic value={joinUrl} size={compact ? 280 : 440} />
+          </div>
+
+          {addedCount > 0 && (
+            <div className="mt-4 inline-flex items-center rounded-full bg-emerald-500/15 border border-emerald-400/35 px-3 py-1 text-xs font-semibold text-emerald-200 tabular-nums">
+              +{addedCount} added
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       onMouseDown={(e) => e.stopPropagation()}

@@ -231,9 +231,16 @@ export function DedicatedDisplayView() {
 
       {/* Synced QR Overlay for Dedicated Display */}
       {snapshot?.qrOverlayVisible && (
-        <div className="absolute bottom-5 right-5 z-40">
+        <div
+          className={
+            snapshot.qrOverlayLayout === 'fullscreen'
+              ? 'absolute inset-0 z-40'
+              : 'absolute bottom-5 right-5 z-40'
+          }
+        >
           <QrCornerOverlay
             joinUrl={snapshot.qrJoinUrl || ''}
+            layout={snapshot.qrOverlayLayout ?? 'corner'}
             addedCount={snapshot.remoteAddedCount ?? 0}
             onClose={() =>
               busRef.current?.post({
@@ -248,7 +255,7 @@ export function DedicatedDisplayView() {
 
       {/* Top-right Dedicated Display controls: Fullscreen */}
       <div
-        className={`absolute top-3 right-3 z-40 flex items-center gap-1.5 transition-opacity duration-200 ${
+        className={`absolute top-3 right-3 z-50 flex items-center gap-1.5 transition-opacity duration-200 ${
           nudgeFullscreenBtn
             ? 'opacity-100'
             : 'opacity-75 hover:opacity-100 focus-within:opacity-100'

@@ -29,6 +29,7 @@ import type {
   DedicatedAudioMode,
   DisplayTarget,
   MediaViewMode,
+  QrOverlayLayout,
   QueueItem,
   RepeatMode,
 } from '../../shared/types.js';
@@ -59,6 +60,7 @@ interface StagePaneProps {
   isCrossfading: boolean;
   isExternalFullscreen?: boolean;
   qrOverlayVisible?: boolean;
+  qrOverlayLayout?: QrOverlayLayout;
   qrJoinUrl?: string;
   remoteAddedCount?: number;
   stageSlotRef: RefObject<HTMLDivElement | null>;
@@ -77,6 +79,7 @@ interface StagePaneProps {
   onReplayCurrent: () => void;
   onOpenCrossfade: () => void;
   onToggleQrOverlay: () => void;
+  onQrOverlayLayoutChange?: (layout: QrOverlayLayout) => void;
   onOpenQrPopoutWindow: () => void;
   onToggleExternalFullscreen?: () => void;
 }
@@ -106,6 +109,7 @@ export function StagePane({
   isCrossfading,
   isExternalFullscreen = false,
   qrOverlayVisible = false,
+  qrOverlayLayout = 'corner',
   qrJoinUrl = '',
   remoteAddedCount = 0,
   stageSlotRef,
@@ -124,6 +128,7 @@ export function StagePane({
   onReplayCurrent,
   onOpenCrossfade,
   onToggleQrOverlay,
+  onQrOverlayLayoutChange,
   onOpenQrPopoutWindow,
   onToggleExternalFullscreen,
 }: StagePaneProps) {
@@ -338,23 +343,58 @@ export function StagePane({
             </span>
           </button>
 
-          <button
-            type="button"
-            onClick={onToggleQrOverlay}
-            title={
-              qrOverlayVisible
-                ? 'Hide QR code from display'
-                : 'Show QR code on display so phones can scan and add songs'
-            }
-            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium border transition cursor-pointer ${
-              qrOverlayVisible
-                ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-100'
-                : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-zinc-300'
-            }`}
-          >
-            <QrCode className="w-3.5 h-3.5 text-emerald-400" />
-            <span>{qrOverlayVisible ? 'Hide QR' : 'Show QR'}</span>
-          </button>
+          <div className="inline-flex items-center rounded-lg border border-white/10 bg-white/[0.03] p-0.5 gap-0.5">
+            <button
+              type="button"
+              onClick={onToggleQrOverlay}
+              title={
+                qrOverlayVisible
+                  ? 'Hide QR code from display'
+                  : 'Show QR code on display so phones can scan and add songs'
+              }
+              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium border transition cursor-pointer ${
+                qrOverlayVisible
+                  ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-100'
+                  : 'bg-transparent border-transparent hover:bg-white/[0.06] text-zinc-300'
+              }`}
+            >
+              <QrCode className="w-3.5 h-3.5 text-emerald-400" />
+              <span>{qrOverlayVisible ? 'Hide QR' : 'Show QR'}</span>
+            </button>
+
+            {onQrOverlayLayoutChange && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onQrOverlayLayoutChange('corner')}
+                  title="Small QR overlay in bottom corner"
+                  aria-label="Small QR overlay in bottom corner"
+                  aria-pressed={qrOverlayLayout === 'corner'}
+                  className={`rounded-md px-2 py-1 text-[11px] font-medium transition cursor-pointer ${
+                    qrOverlayLayout === 'corner'
+                      ? 'bg-white/15 text-white'
+                      : 'text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.06]'
+                  }`}
+                >
+                  Bottom
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onQrOverlayLayoutChange('fullscreen')}
+                  title="Overlay QR code across the whole screen"
+                  aria-label="Full screen QR overlay"
+                  aria-pressed={qrOverlayLayout === 'fullscreen'}
+                  className={`rounded-md px-2 py-1 text-[11px] font-medium transition cursor-pointer ${
+                    qrOverlayLayout === 'fullscreen'
+                      ? 'bg-emerald-500/25 text-emerald-100'
+                      : 'text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.06]'
+                  }`}
+                >
+                  Full Screen
+                </button>
+              </>
+            )}
+          </div>
         </div>
       </div>
 
@@ -530,9 +570,16 @@ export function StagePane({
 
           {/* QR Overlay on Stage when player host is absent or externalized */}
           {qrOverlayVisible && (!currentTrack || isExternalDisplay) && (
-            <div className="absolute bottom-3 right-3 z-40">
+            <div
+              className={
+                qrOverlayLayout === 'fullscreen'
+                  ? 'absolute inset-0 z-40'
+                  : 'absolute bottom-3 right-3 z-40'
+              }
+            >
               <QrCornerOverlay
                 joinUrl={qrJoinUrl}
+                layout={qrOverlayLayout}
                 addedCount={remoteAddedCount}
                 onClose={onToggleQrOverlay}
                 onPopoutWindow={onOpenQrPopoutWindow}
