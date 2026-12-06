@@ -33,6 +33,7 @@ import {
   searchTracks,
 } from '../utils/api.js';
 import { MutedVideoPreview } from './MutedVideoPreview.js';
+import { TrackThumbnail } from './TrackThumbnail.js';
 
 type PhoneTab = 'music' | 'video' | 'link' | 'queue';
 
@@ -352,13 +353,10 @@ export function PhoneGuestView() {
 
   const isMyQueueItem = useCallback(
     (item: RemoteQueuePreviewItem | undefined | null): boolean => {
-      if (!item) return false;
-      if (item.remoteRequestId) {
-        return myRequestIds.has(item.remoteRequestId);
-      }
-      return addedReceipts.some((r) => r.videoId === item.videoId);
+      if (!item || !item.remoteRequestId) return false;
+      return myRequestIds.has(item.remoteRequestId);
     },
-    [myRequestIds, addedReceipts]
+    [myRequestIds]
   );
 
   const upNextEntries = useMemo(() => {
@@ -578,8 +576,18 @@ export function PhoneGuestView() {
                 onFocus={() => setShowSuggestions(true)}
                 onBlur={() => window.setTimeout(() => setShowSuggestions(false), 160)}
                 onChange={(e) => {
-                  setQuery(e.target.value);
-                  setShowSuggestions(true);
+                  const val = e.target.value;
+                  setQuery(val);
+                  if (!val.trim()) {
+                    searchAbortRef.current?.abort();
+                    setResults([]);
+                    setLastSearched(null);
+                    setSearchError(null);
+                    setPreviewVideoId(null);
+                    setSuggestions([]);
+                  } else {
+                    setShowSuggestions(true);
+                  }
                 }}
                 placeholder={
                   tab === 'music'
@@ -588,11 +596,16 @@ export function PhoneGuestView() {
                 }
                 className="w-full bg-transparent text-sm text-white placeholder:text-zinc-500 focus:outline-none"
               />
-              {query && (
+              {(query || results.length > 0) && (
                 <button
                   type="button"
                   onClick={() => {
+                    searchAbortRef.current?.abort();
                     setQuery('');
+                    setResults([]);
+                    setLastSearched(null);
+                    setSearchError(null);
+                    setPreviewVideoId(null);
                     setSuggestions([]);
                   }}
                   aria-label="Clear search"
@@ -727,11 +740,13 @@ export function PhoneGuestView() {
                       : 'bg-white/[0.04] border-white/10'
                   }`}
                 >
-                  <img
-                    src={status.nowPlaying.thumbnailUrl}
-                    alt={status.nowPlaying.title}
-                    className="w-12 h-12 rounded-lg object-cover bg-zinc-900 shrink-0"
-                  />
+                  <div className="w-12 h-12 rounded-lg overflow-hidden bg-zinc-900 shrink-0">
+                    <TrackThumbnail
+                      videoId={status.nowPlaying.videoId}
+                      src={status.nowPlaying.thumbnailUrl}
+                      alt={status.nowPlaying.title}
+                    />
+                  </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5 min-w-0">
                       <span className="text-sm font-medium text-white truncate">
@@ -802,11 +817,13 @@ export function PhoneGuestView() {
                         {position === 1 ? '1' : position}
                       </div>
 
-                      <img
-                        src={item.thumbnailUrl}
-                        alt={item.title}
-                        className="w-10 h-10 rounded-lg object-cover bg-zinc-900 shrink-0"
-                      />
+                      <div className="w-10 h-10 rounded-lg overflow-hidden bg-zinc-900 shrink-0">
+                        <TrackThumbnail
+                          videoId={item.videoId}
+                          src={item.thumbnailUrl}
+                          alt={item.title}
+                        />
+                      </div>
 
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5 min-w-0">
@@ -966,14 +983,12 @@ export function PhoneGuestView() {
             </div>
             <div className="space-y-1 max-h-40 overflow-y-auto">
               {addedReceipts.map((r, i) => {
-                const isNow = r.requestId
-                  ? status?.nowPlaying?.remoteRequestId === r.requestId
-                  : status?.nowPlaying?.videoId === r.videoId;
-                const matchEntry = upNextEntries.find((e) =>
-                  r.requestId
-                    ? e.item.remoteRequestId === r.requestId
-                    : e.item.videoId === r.videoId
+                const isNow = Boolean(
+                  r.requestId && status?.nowPlaying?.remoteRequestId === r.requestId
                 );
+                const matchEntry = r.requestId
+                  ? upNextEntries.find((e) => e.item.remoteRequestId === r.requestId)
+                  : undefined;
                 const statusBadge = isNow
                   ? 'Playing now'
                   : matchEntry
@@ -1042,11 +1057,13 @@ function PhoneTrackCard({
             : 'bg-white/[0.04] border-white/[0.08]'
         }`}
       >
-        <img
-          src={track.thumbnailUrl}
-          alt={track.title}
-          className="w-12 h-12 rounded-lg object-cover bg-zinc-900 shrink-0"
-        />
+        <div className="w-12 h-12 rounded-lg overflow-hidden bg-zinc-900 shrink-0">
+          <TrackThumbnail
+            videoId={track.videoId}
+            src={track.thumbnailUrl}
+            alt={track.title}
+          />
+        </div>
         <div className="min-w-0 flex-1">
           <div className="text-sm font-medium text-white truncate">{track.title}</div>
           <div className="text-xs text-zinc-400 truncate">

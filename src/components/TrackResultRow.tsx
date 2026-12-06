@@ -1,6 +1,7 @@
 import { CheckSquare, Eye, EyeOff, Play, Plus, Square } from 'lucide-react';
 import type { Track } from '../../shared/types.js';
 import { MutedVideoPreview } from './MutedVideoPreview.js';
+import { TrackThumbnail } from './TrackThumbnail.js';
 
 interface TrackResultRowProps {
   track: Track;
@@ -60,7 +61,8 @@ export function TrackResultRow({
           title={multiSelect ? 'Select track' : 'Play now'}
           className="relative w-11 h-11 rounded-lg overflow-hidden bg-zinc-900 shrink-0 cursor-pointer"
         >
-          <img
+          <TrackThumbnail
+            videoId={track.videoId}
             src={track.thumbnailUrl}
             alt={track.title}
             className="w-full h-full object-cover"

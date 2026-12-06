@@ -340,8 +340,19 @@ export function SearchPane({
                 onFocus={() => setShowSuggestions(true)}
                 onBlur={() => window.setTimeout(() => setShowSuggestions(false), 160)}
                 onChange={(e) => {
-                  setQuery(e.target.value);
-                  setShowSuggestions(true);
+                  const val = e.target.value;
+                  setQuery(val);
+                  if (!val.trim()) {
+                    searchAbortRef.current?.abort();
+                    setResults([]);
+                    setLastSearched(null);
+                    setError(null);
+                    setPreviewVideoId(null);
+                    setSelectedIds(new Set());
+                    setSuggestions([]);
+                  } else {
+                    setShowSuggestions(true);
+                  }
                 }}
                 placeholder={
                   tab === 'music'
@@ -350,11 +361,17 @@ export function SearchPane({
                 }
                 className="w-full bg-transparent text-sm text-white placeholder:text-zinc-500 focus:outline-none"
               />
-              {query && (
+              {(query || results.length > 0) && (
                 <button
                   type="button"
                   onClick={() => {
+                    searchAbortRef.current?.abort();
                     setQuery('');
+                    setResults([]);
+                    setLastSearched(null);
+                    setError(null);
+                    setPreviewVideoId(null);
+                    setSelectedIds(new Set());
                     setSuggestions([]);
                   }}
                   aria-label="Clear search"

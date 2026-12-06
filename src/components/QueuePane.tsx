@@ -21,6 +21,7 @@ import { formatDuration } from '../../shared/url.js';
 import type { QueueItem, RepeatMode, SavedQueue } from '../../shared/types.js';
 import type { PreloadStatus } from './DualDeckPlayer.js';
 import type { PrebufferMap } from './QueuePrebufferWorker.js';
+import { TrackThumbnail } from './TrackThumbnail.js';
 import { exportQueueJson, parseImportedQueueJson } from '../utils/storage.js';
 
 interface QueuePaneProps {
@@ -450,7 +451,8 @@ export function QueuePane({
                       className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
                     >
                       <div className="relative w-10 h-10 rounded-lg overflow-hidden bg-zinc-900 shrink-0">
-                        <img
+                        <TrackThumbnail
+                          videoId={item.videoId}
                           src={item.thumbnailUrl}
                           alt={item.title}
                           className="w-full h-full object-cover"

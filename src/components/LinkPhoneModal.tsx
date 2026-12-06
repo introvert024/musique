@@ -113,7 +113,7 @@ export function LinkPhoneModal({
   };
 
   return (
-    <div className="fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-[90] bg-black/80 flex items-center justify-center p-4">
       <div className="w-full max-w-md rounded-2xl border border-white/15 bg-[#11111a] shadow-2xl overflow-hidden">
         {/* Header */}
         <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between">

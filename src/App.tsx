@@ -1847,37 +1847,50 @@ export function App() {
   }, [currentTrack, transitionInfo]);
 
   // Single persistent host geometry (keeps YT iframe alive with ZERO reload between Stage & Popout!)
+  // Drop behind modal backdrops when any modal is open so native/composited iframes never occlude modals.
+  const anyModalOpen = showCrossfadeModal || showLinkPhoneModal || showAuthModal;
   const hostStyle: React.CSSProperties = !currentTrack
     ? { display: 'none' }
-    : isPopoutVisible
+    : anyModalOpen
       ? {
           position: 'fixed',
-          left: popoutRect.left,
-          top: popoutRect.top,
-          width: popoutRect.width,
-          height: popoutRect.height,
-          zIndex: 50,
+          left: -9999,
+          top: -9999,
+          width: stageRect?.width ?? 320,
+          height: stageRect?.height ?? 180,
+          opacity: 0,
+          pointerEvents: 'none',
+          zIndex: -1,
         }
-      : stageVisibleOnScreen && stageRect
+      : isPopoutVisible
         ? {
             position: 'fixed',
-            left: stageRect.left,
-            top: stageRect.top,
-            width: stageRect.width,
-            height: stageRect.height,
-            zIndex: 20,
+            left: popoutRect.left,
+            top: popoutRect.top,
+            width: popoutRect.width,
+            height: popoutRect.height,
+            zIndex: 50,
           }
-        : {
-            // Keep player in-viewport & full-sized behind the opaque stage card so Chrome never throttles or pauses audio
-            position: 'fixed',
-            left: stageRect?.left ?? 0,
-            top: stageRect?.top ?? 52,
-            width: stageRect?.width ?? 320,
-            height: stageRect?.height ?? 180,
-            opacity: 0.001,
-            pointerEvents: 'none',
-            zIndex: 1,
-          };
+        : stageVisibleOnScreen && stageRect
+          ? {
+              position: 'fixed',
+              left: stageRect.left,
+              top: stageRect.top,
+              width: stageRect.width,
+              height: stageRect.height,
+              zIndex: 20,
+            }
+          : {
+              // Keep player in-viewport & full-sized behind the opaque stage card so Chrome never throttles or pauses audio
+              position: 'fixed',
+              left: stageRect?.left ?? 0,
+              top: stageRect?.top ?? 52,
+              width: stageRect?.width ?? 320,
+              height: stageRect?.height ?? 180,
+              opacity: 0.001,
+              pointerEvents: 'none',
+              zIndex: 0,
+            };
 
   const centerWidthPct = Math.max(24, 100 - leftWidthPct - rightWidthPct);
 
@@ -2298,7 +2311,7 @@ export function App() {
         <div
           ref={playerHostRef}
           style={
-            isPopoutFullscreen
+            isPopoutFullscreen && !anyModalOpen
               ? { position: 'fixed', inset: 0, width: '100vw', height: '100vh', zIndex: 50 }
               : hostStyle
           }
