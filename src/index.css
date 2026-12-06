@@ -55,3 +55,37 @@
 .eq-bar-4 {
   animation: eq-bar 0.66s ease-in-out infinite 0.08s;
 }
+
+@keyframes lyric-caption-enter {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+    filter: blur(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0);
+  }
+}
+
+@keyframes lyric-caption-exit {
+  0% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.985);
+    filter: blur(3px);
+  }
+}
+
+.animate-lyric-enter {
+  animation: lyric-caption-enter 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-lyric-exit {
+  animation: lyric-caption-exit 0.28s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}

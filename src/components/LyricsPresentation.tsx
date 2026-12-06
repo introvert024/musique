@@ -1,10 +1,9 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Disc3,
   Film,
   Image as ImageIcon,
   Loader2,
-  Music2,
   Sparkles,
   Subtitles,
 } from 'lucide-react';
@@ -76,7 +75,11 @@ export function LyricsStageView({
   onSwitchMediaView,
 }: LyricsStageViewProps) {
   const effectiveDuration = duration || track.durationSeconds || 0;
-  const activeLineRef = useRef<HTMLButtonElement | HTMLDivElement | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const lineRefs = useRef<Record<number, HTMLElement | null>>({});
+  const scrollAnimRef = useRef<number | null>(null);
+  const lastTrackIdRef = useRef<string>(track.videoId);
+  const manualScrollUntilRef = useRef<number>(0);
 
   const lines = lyrics?.lines ?? [];
   const synced = Boolean(lyrics?.synced);
@@ -85,14 +88,62 @@ export function LyricsStageView({
     [lines, currentTime, synced, effectiveDuration]
   );
 
-  // Keep active lyric centered smoothly as the song plays
+  // Smooth cubic-eased container scroll with zero layout shift snapping
   useEffect(() => {
-    if (activeIdx < 0 || !activeLineRef.current) return;
-    activeLineRef.current.scrollIntoView({
-      behavior: 'smooth',
-      block: 'center',
-    });
-  }, [activeIdx]);
+    const container = scrollContainerRef.current;
+    const activeEl = activeIdx >= 0 ? lineRefs.current[activeIdx] : null;
+    if (!container || !activeEl) return;
+
+    const isNewTrack = lastTrackIdRef.current !== track.videoId;
+    lastTrackIdRef.current = track.videoId;
+
+    // Respect recent manual scroll unless user changed track
+    if (!isNewTrack && Date.now() < manualScrollUntilRef.current) return;
+
+    const containerRect = container.getBoundingClientRect();
+    const elRect = activeEl.getBoundingClientRect();
+    const startScroll = container.scrollTop;
+    const targetScroll = Math.max(
+      0,
+      startScroll +
+        (elRect.top - containerRect.top) -
+        container.clientHeight / 2 +
+        elRect.height / 2
+    );
+
+    if (scrollAnimRef.current !== null) {
+      cancelAnimationFrame(scrollAnimRef.current);
+      scrollAnimRef.current = null;
+    }
+
+    if (isNewTrack || Math.abs(targetScroll - startScroll) < 2) {
+      container.scrollTop = targetScroll;
+      return;
+    }
+
+    const durationMs = 540;
+    const startTime = performance.now();
+    const step = (now: number) => {
+      const elapsed = now - startTime;
+      const t = Math.min(1, elapsed / durationMs);
+      const eased = 1 - Math.pow(1 - t, 3);
+      container.scrollTop = startScroll + (targetScroll - startScroll) * eased;
+      if (t < 1) {
+        scrollAnimRef.current = requestAnimationFrame(step);
+      } else {
+        scrollAnimRef.current = null;
+      }
+    };
+
+    scrollAnimRef.current = requestAnimationFrame(step);
+
+    return () => {
+      if (scrollAnimRef.current !== null) {
+        cancelAnimationFrame(scrollAnimRef.current);
+        scrollAnimRef.current = null;
+      }
+    };
+  }, [activeIdx, track.videoId]);
 
   const bgArt = track.artworkUrl || track.thumbnailUrl;
   const progressPct =
@@ -297,84 +348,83 @@ export function LyricsStageView({
             </aside>
           )}
 
-          {/* Smoothly Fade-Masked Kinetic Lyric Flow */}
-          <div className="relative min-w-0 h-full overflow-y-auto [mask-image:linear-gradient(to_bottom,transparent_0%,black_12%,black_86%,transparent_100%)] px-4 sm:px-8">
+          {/* Smoothly Fade-Masked Kinetic Lyric Flow (GPU-scaled so neighboring lines never shift/jump) */}
+          <div
+            ref={scrollContainerRef}
+            onWheel={() => {
+              manualScrollUntilRef.current = Date.now() + 2500;
+            }}
+            onTouchStart={() => {
+              manualScrollUntilRef.current = Date.now() + 2500;
+            }}
+            className="relative min-w-0 h-full overflow-y-auto [mask-image:linear-gradient(to_bottom,transparent_0%,black_14%,black_84%,transparent_100%)] px-4 sm:px-8"
+          >
             <div
-              className={`w-full max-w-3xl mx-auto flex flex-col items-center ${
-                compact ? 'py-6 space-y-2.5' : 'py-[14vh] space-y-3 sm:space-y-4'
+              className={`w-full max-w-2xl mx-auto flex flex-col items-center ${
+                compact ? 'py-10 space-y-2' : 'py-[18vh] space-y-2.5 sm:space-y-3'
               }`}
             >
               {lines.map((line, idx) => {
                 const isActive = idx === activeIdx;
-                const isNear = Math.abs(idx - activeIdx) === 1;
-                const isPast = idx < activeIdx;
+                const dist = Math.abs(idx - activeIdx);
                 const canClickSeek = Boolean(onSeek && synced && line.startMs !== null);
                 const timestampText =
                   synced && line.startMs !== null
                     ? formatDuration(Math.floor(line.startMs / 1000))
                     : null;
 
-                const textSizeClass = compact
-                  ? isActive
-                    ? 'text-base sm:text-lg font-bold'
-                    : 'text-xs font-medium'
+                // Keep base font-size uniform so active switches NEVER trigger text wrap reflow or snapping jumps
+                const baseTextSize = compact
+                  ? 'text-sm sm:text-base font-semibold'
                   : pure
-                    ? isActive
-                      ? 'text-2xl sm:text-4xl lg:text-5xl font-bold'
-                      : isNear
-                        ? 'text-lg sm:text-2xl font-semibold'
-                        : 'text-base sm:text-xl font-medium'
-                    : isActive
-                      ? 'text-xl sm:text-2xl lg:text-3xl font-bold'
-                      : isNear
-                        ? 'text-base sm:text-lg font-semibold'
-                        : 'text-sm sm:text-base font-medium';
+                    ? 'text-xl sm:text-3xl font-bold'
+                    : 'text-base sm:text-xl font-bold';
+
+                const depthClass = isActive
+                  ? 'scale-[1.06] opacity-100 blur-0 text-white drop-shadow-[0_2px_18px_rgba(255,255,255,0.28)]'
+                  : dist === 1
+                    ? 'scale-100 opacity-75 blur-0 text-zinc-200'
+                    : dist === 2
+                      ? 'scale-[0.98] opacity-50 text-zinc-300'
+                      : 'scale-[0.96] opacity-30 text-zinc-400';
 
                 const cardFrameClass = isActive
                   ? compact
                     ? 'rounded-xl bg-white/[0.10] border border-white/20 px-3 py-2 shadow-[0_8px_28px_rgba(244,63,94,0.22)] backdrop-blur-md'
-                    : 'rounded-2xl bg-gradient-to-r from-rose-500/18 via-white/[0.11] to-amber-500/16 border border-white/20 px-5 sm:px-7 py-3.5 sm:py-4 shadow-[0_14px_45px_rgba(244,63,94,0.24)] backdrop-blur-md scale-[1.02]'
+                    : 'rounded-2xl bg-gradient-to-r from-rose-500/20 via-white/[0.11] to-amber-500/18 border border-white/25 px-5 sm:px-7 py-3 sm:py-3.5 shadow-[0_14px_45px_rgba(244,63,94,0.24)] backdrop-blur-md'
                   : canClickSeek
-                    ? 'rounded-xl px-4 py-1.5 border border-transparent hover:bg-white/[0.06] hover:border-white/10'
-                    : 'rounded-xl px-4 py-1.5';
+                    ? 'rounded-2xl px-5 sm:px-7 py-3 sm:py-3.5 border border-transparent hover:bg-white/[0.06] hover:border-white/10 hover:opacity-95'
+                    : 'rounded-2xl px-5 sm:px-7 py-3 sm:py-3.5 border border-transparent';
 
-                const textToneClass = isActive
-                  ? 'text-white drop-shadow-[0_2px_18px_rgba(255,255,255,0.28)]'
-                  : isNear
-                    ? 'text-zinc-200/85'
-                    : isPast
-                      ? 'text-zinc-500/75'
-                      : 'text-zinc-300/65';
-
-                const content = (
-                  <div className="flex flex-col items-center gap-1.5 w-full">
-                    {isActive && !compact && (
-                      <div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-widest text-rose-300">
-                        <Music2 className="w-3 h-3" />
-                        <span>{timestampText ? `Now • ${timestampText}` : 'Active Line'}</span>
-                      </div>
-                    )}
-                    <div
-                      dir="auto"
-                      style={{ unicodeBidi: 'plaintext' }}
-                      className={`w-full text-center font-display tracking-tight leading-snug ${textSizeClass} ${textToneClass}`}
-                    >
-                      {line.text}
-                    </div>
+                const lineInner = (
+                  <div
+                    dir="auto"
+                    style={{ unicodeBidi: 'plaintext' }}
+                    className={`w-full text-center font-display tracking-tight leading-snug ${baseTextSize}`}
+                  >
+                    {line.text}
                   </div>
                 );
+
+                const sharedTransition =
+                  'w-full origin-center transition-[transform,opacity,filter,background-color,border-color,box-shadow] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]';
 
                 if (canClickSeek) {
                   return (
                     <button
                       key={`${idx}-${line.text.slice(0, 12)}`}
-                      ref={isActive ? (el) => { activeLineRef.current = el; } : undefined}
+                      ref={(el) => {
+                        lineRefs.current[idx] = el;
+                      }}
                       type="button"
                       title={timestampText ? `Jump to ${timestampText}` : undefined}
-                      onClick={() => onSeek?.((line.startMs ?? 0) / 1000)}
-                      className={`group w-full transition-all duration-300 cursor-pointer ${cardFrameClass}`}
+                      onClick={() => {
+                        manualScrollUntilRef.current = 0;
+                        onSeek?.((line.startMs ?? 0) / 1000);
+                      }}
+                      className={`${sharedTransition} ${depthClass} ${cardFrameClass} cursor-pointer`}
                     >
-                      {content}
+                      {lineInner}
                     </button>
                   );
                 }
@@ -382,10 +432,12 @@ export function LyricsStageView({
                 return (
                   <div
                     key={`${idx}-${line.text.slice(0, 12)}`}
-                    ref={isActive ? (el) => { activeLineRef.current = el; } : undefined}
-                    className={`w-full transition-all duration-300 ${cardFrameClass}`}
+                    ref={(el) => {
+                      lineRefs.current[idx] = el;
+                    }}
+                    className={`${sharedTransition} ${depthClass} ${cardFrameClass}`}
                   >
-                    {content}
+                    {lineInner}
                   </div>
                 );
               })}
@@ -403,6 +455,12 @@ interface LyricsCaptionOverlayProps {
   duration: number;
   compact?: boolean;
   pure?: boolean;
+}
+
+interface CaptionFrameState {
+  key: string;
+  text: string;
+  nextText: string | null;
 }
 
 export function LyricsCaptionOverlay({
@@ -424,11 +482,81 @@ export function LyricsCaptionOverlay({
     [lines, currentTime, lyrics?.synced, duration]
   );
 
-  if (lines.length === 0 || activeIdx < 0) return null;
+  const activeLine = activeIdx >= 0 ? lines[activeIdx] : null;
+  const nextLine =
+    !compact && activeIdx >= 0 && activeIdx + 1 < lines.length
+      ? lines[activeIdx + 1]
+      : null;
 
-  const activeLine = lines[activeIdx];
-  const nextLine = !compact && activeIdx + 1 < lines.length ? lines[activeIdx + 1] : null;
-  if (!activeLine?.text) return null;
+  const activeKey = activeLine?.text ? `${activeIdx}:${activeLine.text}` : '';
+  const nextPreviewText = lyrics?.synced && nextLine?.text ? nextLine.text : null;
+
+  const [captionState, setCaptionState] = useState<{
+    current: CaptionFrameState | null;
+    exiting: { key: string; text: string } | null;
+  }>(() => ({
+    current: activeLine?.text
+      ? {
+          key: activeKey,
+          text: activeLine.text,
+          nextText: nextPreviewText,
+        }
+      : null,
+    exiting: null,
+  }));
+  const prevFrameRef = useRef<CaptionFrameState | null>(captionState.current);
+  const clearExitTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!activeLine?.text) {
+      prevFrameRef.current = null;
+      setCaptionState({ current: null, exiting: null });
+      return;
+    }
+
+    const prevFrame = prevFrameRef.current;
+    const isLineChange = Boolean(prevFrame && prevFrame.key !== activeKey);
+    const nextFrame: CaptionFrameState = {
+      key: activeKey,
+      text: activeLine.text,
+      nextText: nextPreviewText,
+    };
+    prevFrameRef.current = nextFrame;
+
+    setCaptionState({
+      current: nextFrame,
+      exiting: isLineChange && prevFrame ? { key: prevFrame.key, text: prevFrame.text } : null,
+    });
+
+    if (isLineChange) {
+      if (clearExitTimerRef.current !== null) {
+        window.clearTimeout(clearExitTimerRef.current);
+      }
+      clearExitTimerRef.current = window.setTimeout(() => {
+        setCaptionState((prev) => (prev.exiting ? { ...prev, exiting: null } : prev));
+        clearExitTimerRef.current = null;
+      }, 290);
+    }
+  }, [activeKey, activeLine?.text, nextPreviewText]);
+
+  useEffect(
+    () => () => {
+      if (clearExitTimerRef.current !== null) {
+        window.clearTimeout(clearExitTimerRef.current);
+      }
+    },
+    []
+  );
+
+  const currentCaption = captionState.current;
+  const exitingCaption = captionState.exiting;
+  if (!currentCaption) return null;
+
+  const mainTextSizeClass = compact
+    ? 'text-xs'
+    : pure
+      ? 'text-xl sm:text-3xl'
+      : 'text-sm sm:text-lg';
 
   return (
     <div
@@ -437,37 +565,48 @@ export function LyricsCaptionOverlay({
       }`}
     >
       <div
-        className={`max-w-2xl text-center rounded-2xl bg-[#0a0b12]/80 border border-white/15 shadow-[0_14px_40px_rgba(0,0,0,0.75)] backdrop-blur-xl transition-all duration-200 ${
+        className={`w-[min(92%,36rem)] text-center rounded-2xl bg-[#0a0b12]/82 border border-white/15 shadow-[0_14px_40px_rgba(0,0,0,0.75)] backdrop-blur-xl transition-all duration-300 ease-out overflow-hidden ${
           compact ? 'px-3 py-1.5' : pure ? 'px-6 py-3.5' : 'px-5 py-2.5'
         }`}
       >
-        <div
-          dir="auto"
-          style={{ unicodeBidi: 'plaintext' }}
-          className={`font-display font-bold tracking-tight text-white leading-snug flex items-center justify-center gap-2 ${
-            compact
-              ? 'text-xs'
-              : pure
-                ? 'text-xl sm:text-3xl'
-                : 'text-sm sm:text-lg'
-          }`}
-        >
+        <div className="flex items-center justify-center gap-2 min-w-0">
           {!compact && (
             <Subtitles className="w-3.5 h-3.5 text-rose-400 shrink-0 hidden sm:inline" />
           )}
-          <span>{activeLine.text}</span>
+
+          {/* Smooth sliding + crossfading caption stage */}
+          <div className="relative flex-1 min-w-0 overflow-hidden">
+            {exitingCaption && (
+              <div
+                key={`exit-${exitingCaption.key}`}
+                dir="auto"
+                style={{ unicodeBidi: 'plaintext' }}
+                className={`pointer-events-none absolute inset-x-0 top-0 font-display font-bold tracking-tight text-white leading-snug text-center animate-lyric-exit ${mainTextSizeClass}`}
+              >
+                {exitingCaption.text}
+              </div>
+            )}
+
+            <div
+              key={`enter-${currentCaption.key}`}
+              dir="auto"
+              style={{ unicodeBidi: 'plaintext' }}
+              className={`font-display font-bold tracking-tight text-white leading-snug text-center animate-lyric-enter ${mainTextSizeClass}`}
+            >
+              {currentCaption.text}
+            </div>
+          </div>
         </div>
-        {nextLine?.text && lyrics?.synced && (
-          <p
-            dir="auto"
-            style={{ unicodeBidi: 'plaintext' }}
-            className={`font-display text-zinc-400 mt-1 truncate ${
-              pure ? 'text-sm sm:text-base' : 'text-[11px] sm:text-xs'
-            }`}
-          >
-            {nextLine.text}
-          </p>
-        )}
+
+        <div
+          dir="auto"
+          style={{ unicodeBidi: 'plaintext' }}
+          className={`font-display text-zinc-400 mt-1 truncate transition-opacity duration-300 ${
+            pure ? 'text-sm sm:text-base' : 'text-[11px] sm:text-xs'
+          } ${currentCaption.nextText ? 'opacity-80' : 'opacity-0 h-0 mt-0 overflow-hidden'}`}
+        >
+          {currentCaption.nextText || ''}
+        </div>
       </div>
     </div>
   );
