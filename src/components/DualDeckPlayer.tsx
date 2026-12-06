@@ -522,6 +522,13 @@ export function DualDeckPlayer({
         loadedKeysRef.current[id] = null;
       }
       lastTargetKeyRef.current = null;
+      // Keep current track artwork displayed in Picture / Lyrics mode even when local video playback is inactive
+      if (target?.track) {
+        setDeckTracks(currDeck === 0 ? [target.track, null] : [null, target.track]);
+        setDeckOpacities(currDeck === 0 ? [1, 0] : [0, 1]);
+      } else {
+        setDeckTracks([null, null]);
+      }
       return;
     }
 
@@ -965,10 +972,11 @@ export function DualDeckPlayer({
       {/* Dual Picture / Artwork Decks */}
       {mediaView === 'picture' &&
         ([0, 1] as DeckId[]).map((deckId) => {
-          const deckTrack = deckTracks[deckId];
-          const opacity = deckOpacities[deckId];
-          if (!deckTrack || opacity <= 0.005) return null;
           const isPrimary = activeDeck === deckId;
+          const deckTrack =
+            deckTracks[deckId] ?? (!active && isPrimary ? target?.track ?? null : null);
+          const opacity = !active && isPrimary && !isFading ? 1 : deckOpacities[deckId];
+          if (!deckTrack || opacity <= 0.005) return null;
           return (
             <div
               key={`art-deck-${deckId}-${deckTrack.videoId}`}

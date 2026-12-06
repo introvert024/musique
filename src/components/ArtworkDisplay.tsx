@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Disc3, Image as ImageIcon } from 'lucide-react';
 import type { Track } from '../../shared/types.js';
 
@@ -19,35 +19,46 @@ export function ArtworkDisplay({
   artworkVariant = 'cover',
   onToggleArtworkVariant,
 }: ArtworkDisplayProps) {
-  const preferredUrl =
-    artworkVariant === 'video-still'
-      ? `https://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg`
-      : track.artworkUrl || track.thumbnailUrl;
+  const candidates = useMemo(() => {
+    const preferred =
+      artworkVariant === 'video-still'
+        ? `https://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg`
+        : track.artworkUrl || track.thumbnailUrl;
+    const raw = [
+      preferred,
+      track.artworkUrl,
+      track.thumbnailUrl,
+      `https://i.ytimg.com/vi/${track.videoId}/hqdefault.jpg`,
+      `https://i.ytimg.com/vi/${track.videoId}/mqdefault.jpg`,
+    ].filter((u): u is string => Boolean(u && u.trim()));
+    return Array.from(new Set(raw));
+  }, [track.videoId, track.artworkUrl, track.thumbnailUrl, artworkVariant]);
 
-  const [imgSrc, setImgSrc] = useState(preferredUrl);
+  const [candidateIdx, setCandidateIdx] = useState(0);
 
   useEffect(() => {
-    setImgSrc(preferredUrl);
-  }, [preferredUrl, track.videoId]);
+    setCandidateIdx(0);
+  }, [candidates]);
+
+  const imgSrc = candidates[Math.min(candidateIdx, Math.max(0, candidates.length - 1))] || '';
 
   const handleImgError = () => {
-    const fallbackHq = `https://i.ytimg.com/vi/${track.videoId}/hqdefault.jpg`;
-    if (imgSrc !== track.thumbnailUrl && track.thumbnailUrl) {
-      setImgSrc(track.thumbnailUrl);
-    } else if (imgSrc !== fallbackHq) {
-      setImgSrc(fallbackHq);
-    }
+    setCandidateIdx((idx) => (idx + 1 < candidates.length ? idx + 1 : idx));
   };
 
   return (
     <div className="relative w-full h-full overflow-hidden bg-[#0a0a10] flex flex-col items-center justify-center select-none">
       {/* Ambient blurred cover aura */}
-      <img
-        src={imgSrc}
-        alt=""
-        aria-hidden="true"
-        className="absolute inset-0 w-full h-full object-cover scale-125 blur-3xl opacity-45 saturate-150 transition-all duration-700"
-      />
+      {imgSrc && (
+        <img
+          src={imgSrc}
+          alt=""
+          aria-hidden="true"
+          referrerPolicy="no-referrer"
+          onError={handleImgError}
+          className="absolute inset-0 w-full h-full object-cover scale-125 blur-3xl opacity-45 saturate-150 transition-all duration-700"
+        />
+      )}
       <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/45 to-black/60" />
 
       {/* Artwork variant badge (YT Music Cover vs YT Video Still) */}
@@ -88,12 +99,15 @@ export function ArtworkDisplay({
                   : 'w-[min(280px,42vh)] aspect-square'
           }`}
         >
-          <img
-            src={imgSrc}
-            alt={track.title}
-            onError={handleImgError}
-            className="w-full h-full object-cover"
-          />
+          {imgSrc && (
+            <img
+              src={imgSrc}
+              alt={track.title}
+              referrerPolicy="no-referrer"
+              onError={handleImgError}
+              className="w-full h-full object-cover"
+            />
+          )}
 
           {/* Subtle animated equalizer when playing (hidden in pure/compact modes) */}
           {isPlaying && !compact && !pure && (
