@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   computeBufferedTargetSeconds,
+  computeNextSeekSweepSeconds,
   evaluateBufferProgress,
+  FULL_SONG_BUFFER_FRACTION,
   getPrebufferPriorityOrder,
   TARGET_PREBUFFER_SECONDS,
 } from './queuePrebuffer.js';
@@ -53,5 +55,40 @@ describe('whole-queue 10-second prebuffer planning', () => {
       elapsedMs: 11_000,
     });
     expect(readyByTimeout.ready).toBe(true);
+  });
+
+  it('supports full-song mashup buffering target, percent tracking, and chunk sweep hops', () => {
+    expect(computeBufferedTargetSeconds(200, 10, 'full-song')).toBe(
+      Math.floor(200 * FULL_SONG_BUFFER_FRACTION)
+    );
+
+    const midProgress = evaluateBufferProgress({
+      currentTime: 40,
+      duration: 200,
+      loadedFraction: 0.45,
+      elapsedMs: 5000,
+      mode: 'full-song',
+    });
+    expect(midProgress.ready).toBe(false);
+    expect(midProgress.percent).toBe(45);
+
+    const fullReady = evaluateBufferProgress({
+      currentTime: 180,
+      duration: 200,
+      loadedFraction: 0.95,
+      elapsedMs: 10_000,
+      mode: 'full-song',
+    });
+    expect(fullReady.ready).toBe(true);
+    expect(fullReady.percent).toBe(100);
+
+    const hop = computeNextSeekSweepSeconds({
+      currentTime: 5,
+      duration: 240,
+      loadedFraction: 0.08,
+      elapsedSinceSeekMs: 2500,
+    });
+    expect(hop).toBeGreaterThan(20);
+    expect(hop).toBeLessThan(235);
   });
 });

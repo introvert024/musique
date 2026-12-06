@@ -1,8 +1,10 @@
 import { useEffect, useRef } from 'react';
 import {
+  computeNextSeekSweepSeconds,
   evaluateBufferProgress,
   getPrebufferPriorityOrder,
   TARGET_PREBUFFER_SECONDS,
+  type PrebufferMode,
 } from '../../shared/queuePrebuffer.js';
 import type { QueueItem } from '../../shared/types.js';
 import { loadYouTubeIframeApi, type YTPlayerInstance } from '../utils/ytApiLoader.js';
@@ -11,12 +13,15 @@ import type { PreloadStatus } from './DualDeckPlayer.js';
 export interface PrebufferTrackEntry {
   state: 'buffering' | 'ready' | 'error';
   bufferedSeconds: number;
+  percent?: number;
+  mode?: PrebufferMode;
 }
 
 export type PrebufferMap = Record<string, PrebufferTrackEntry>;
 
 interface QueuePrebufferWorkerProps {
   enabled: boolean;
+  mode?: PrebufferMode;
   items: QueueItem[];
   currentIndex: number;
   standbyPreloadStatus: PreloadStatus | null;
@@ -25,6 +30,7 @@ interface QueuePrebufferWorkerProps {
 
 export function QueuePrebufferWorker({
   enabled,
+  mode = 'fast-10s',
   items,
   currentIndex,
   standbyPreloadStatus,
@@ -35,7 +41,11 @@ export function QueuePrebufferWorker({
   const playerReadyRef = useRef(false);
 
   const statusMapRef = useRef<PrebufferMap>({});
-  const activeJobRef = useRef<{ videoId: string; startedAt: number } | null>(null);
+  const activeJobRef = useRef<{
+    videoId: string;
+    startedAt: number;
+    lastSeekAtMs: number;
+  } | null>(null);
   const pollTimerRef = useRef<number | null>(null);
   const startTimerRef = useRef<number | null>(null);
 
@@ -44,12 +54,14 @@ export function QueuePrebufferWorker({
 
   const latestPropsRef = useRef({
     enabled,
+    mode,
     items,
     currentIndex,
     standbyPreloadStatus,
   });
   latestPropsRef.current = {
     enabled,
+    mode,
     items,
     currentIndex,
     standbyPreloadStatus,
@@ -97,6 +109,7 @@ export function QueuePrebufferWorker({
   const startBufferingNext = () => {
     const {
       enabled: isEnabled,
+      mode: activeMode,
       items: queueItems,
       currentIndex: currIdx,
       standbyPreloadStatus: standby,
@@ -111,16 +124,25 @@ export function QueuePrebufferWorker({
         return false;
       }
       const existing = statusMapRef.current[id];
-      return !existing || (existing.state !== 'ready' && existing.state !== 'error');
+      if (!existing) return true;
+      if (existing.state === 'error') return false;
+      if (existing.state !== 'ready') return true;
+      // Upgrade 10s-buffered entries to full-song when Full Song mode turns ON
+      return activeMode === 'full-song' && existing.mode !== 'full-song';
     });
 
     if (!nextVideoId) return;
 
     const startedAt = Date.now();
-    activeJobRef.current = { videoId: nextVideoId, startedAt };
+    activeJobRef.current = { videoId: nextVideoId, startedAt, lastSeekAtMs: startedAt };
     statusMapRef.current = {
       ...statusMapRef.current,
-      [nextVideoId]: { state: 'buffering', bufferedSeconds: 0 },
+      [nextVideoId]: {
+        state: 'buffering',
+        bufferedSeconds: 0,
+        percent: 0,
+        mode: activeMode,
+      },
     };
     emitMap();
 
@@ -130,7 +152,12 @@ export function QueuePrebufferWorker({
       player.setVolume(0);
       player.loadVideoById({ videoId: nextVideoId, startSeconds: 0 });
     } catch {
-      finishCurrentAndContinue(nextVideoId, { state: 'error', bufferedSeconds: 0 });
+      finishCurrentAndContinue(nextVideoId, {
+        state: 'error',
+        bufferedSeconds: 0,
+        percent: 0,
+        mode: activeMode,
+      });
       return;
     }
 
@@ -138,6 +165,7 @@ export function QueuePrebufferWorker({
     pollTimerRef.current = window.setInterval(() => {
       const job = activeJobRef.current;
       const p = playerRef.current;
+      const runMode = latestPropsRef.current.mode;
       if (!job || job.videoId !== nextVideoId || !p || !playerReadyRef.current) {
         clearPollTimer();
         return;
@@ -149,24 +177,45 @@ export function QueuePrebufferWorker({
         const curr = p.getCurrentTime?.() ?? 0;
         const dur = p.getDuration?.() ?? 0;
         const frac = p.getVideoLoadedFraction?.() ?? 0;
-        const elapsedMs = Date.now() - job.startedAt;
+        const nowMs = Date.now();
+        const elapsedMs = nowMs - job.startedAt;
 
         const progress = evaluateBufferProgress({
           currentTime: curr,
           duration: dur,
           loadedFraction: frac,
           elapsedMs,
+          mode: runMode,
           targetSeconds: TARGET_PREBUFFER_SECONDS,
-          maxWaitMs: 11_500,
         });
 
+        // In full-song mashup buffer mode, sweep across unbuffered sections so mid-song ranges preload
+        if (!progress.ready && runMode === 'full-song') {
+          const hop = computeNextSeekSweepSeconds({
+            currentTime: curr,
+            duration: dur,
+            loadedFraction: frac,
+            elapsedSinceSeekMs: nowMs - job.lastSeekAtMs,
+          });
+          if (hop !== null) {
+            job.lastSeekAtMs = nowMs;
+            p.seekTo(hop, true);
+          }
+        }
+
         const prevEntry = statusMapRef.current[nextVideoId];
-        if (!prevEntry || prevEntry.bufferedSeconds !== progress.bufferedSeconds) {
+        if (
+          !prevEntry ||
+          prevEntry.bufferedSeconds !== progress.bufferedSeconds ||
+          prevEntry.percent !== progress.percent
+        ) {
           statusMapRef.current = {
             ...statusMapRef.current,
             [nextVideoId]: {
               state: progress.ready ? 'ready' : 'buffering',
               bufferedSeconds: progress.bufferedSeconds,
+              percent: progress.percent,
+              mode: runMode,
             },
           };
           emitMap();
@@ -176,6 +225,8 @@ export function QueuePrebufferWorker({
           finishCurrentAndContinue(nextVideoId, {
             state: 'ready',
             bufferedSeconds: Math.max(progress.bufferedSeconds, 1),
+            percent: progress.percent,
+            mode: runMode,
           });
         }
       } catch {
@@ -323,10 +374,12 @@ export function QueuePrebufferWorker({
       standbyPreloadStatus.state === 'ready'
     ) {
       const prev = nextMap[standbyPreloadStatus.videoId];
-      if (!prev || prev.state !== 'ready') {
+      if (!prev || prev.state !== 'ready' || (mode === 'full-song' && prev.mode !== 'full-song')) {
         nextMap[standbyPreloadStatus.videoId] = {
           state: 'ready',
           bufferedSeconds: TARGET_PREBUFFER_SECONDS,
+          percent: mode === 'full-song' ? 100 : undefined,
+          mode,
         };
         changed = true;
       }
@@ -358,7 +411,7 @@ export function QueuePrebufferWorker({
         scheduleNextRef.current();
       }, 350);
     }
-  }, [enabled, items, currentIndex, standbyPreloadStatus]);
+  }, [enabled, mode, items, currentIndex, standbyPreloadStatus]);
 
   return (
     <div

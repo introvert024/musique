@@ -37,6 +37,7 @@ interface QueuePaneProps {
   crossfadeDurationSeconds?: number;
   crossfadeSessionControlEnabled?: boolean;
   crossfadeSessionPaused?: boolean;
+  preloadFullSong?: boolean;
   preloadStatus?: PreloadStatus | null;
   prebufferMap?: PrebufferMap;
   onSelectTrack: (index: number) => void;
@@ -46,6 +47,7 @@ interface QueuePaneProps {
   onShuffleOwnQueue: () => void;
   onToggleCrossfadeSessionPaused?: () => void;
   onOpenCrossfade?: () => void;
+  onToggleFullSongBuffer?: () => void;
   onEditMixTransition?: (outgoingIndex: number) => void;
   onClearMixTransition?: (outgoingQueueItemId: string) => void;
   onCycleRepeat: () => void;
@@ -66,6 +68,7 @@ export function QueuePane({
   crossfadeDurationSeconds = 5,
   crossfadeSessionControlEnabled = false,
   crossfadeSessionPaused = false,
+  preloadFullSong = false,
   preloadStatus = null,
   prebufferMap = {},
   onSelectTrack,
@@ -75,6 +78,7 @@ export function QueuePane({
   onShuffleOwnQueue,
   onToggleCrossfadeSessionPaused,
   onOpenCrossfade,
+  onToggleFullSongBuffer,
   onEditMixTransition,
   onClearMixTransition,
   onCycleRepeat,
@@ -301,23 +305,49 @@ export function QueuePane({
               if (nonCurrent.length === 0) return null;
               const readyCount = nonCurrent.filter((item) => {
                 const entry = prebufferMap[item.videoId];
-                return (
+                const isReady =
                   entry?.state === 'ready' ||
                   (preloadStatus?.videoId === item.videoId &&
-                    preloadStatus.state === 'ready')
-                );
+                    preloadStatus.state === 'ready');
+                if (!isReady) return false;
+                if (preloadFullSong) {
+                  return (
+                    entry?.mode === 'full-song' ||
+                    (preloadStatus?.videoId === item.videoId &&
+                      preloadStatus.state === 'ready')
+                  );
+                }
+                return true;
               }).length;
               if (readyCount === 0) return null;
               return (
                 <span className="text-emerald-300/90">
                   {' '}
-                  • {readyCount}/{nonCurrent.length} (10s buffered)
+                  • {readyCount}/{nonCurrent.length} ({preloadFullSong ? 'Full' : '10s'} buffered)
                 </span>
               );
             })()}
           </span>
 
           <div className="flex items-center gap-1 shrink-0">
+            {onToggleFullSongBuffer && (
+              <button
+                type="button"
+                onClick={onToggleFullSongBuffer}
+                title={
+                  preloadFullSong
+                    ? 'Full-song buffering ON (click for fast 10s intro buffering)'
+                    : 'Click to buffer entire queued songs (~100%) for smooth mid-song mashups'
+                }
+                className={`px-2 py-1 rounded-lg border text-[10px] font-semibold uppercase tracking-wide transition cursor-pointer ${
+                  preloadFullSong
+                    ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200'
+                    : 'bg-white/[0.04] hover:bg-white/[0.1] border-white/10 text-zinc-400'
+                }`}
+              >
+                {preloadFullSong ? 'Full' : '10s'}
+              </button>
+            )}
             {onOpenCrossfade && (
               <button
                 type="button"
@@ -510,31 +540,45 @@ export function QueuePane({
                                 idx === currentIndex + 1 &&
                                 preloadStatus &&
                                 preloadStatus.videoId === item.videoId;
+                              const workerReady = workerEntry?.state === 'ready';
+                              const isFullReady =
+                                (workerReady && workerEntry?.mode === 'full-song') ||
+                                (preloadFullSong && isNextMatch && preloadStatus?.state === 'ready');
                               const isReady =
-                                workerEntry?.state === 'ready' ||
+                                workerReady ||
                                 (isNextMatch && preloadStatus?.state === 'ready');
                               const isBuffering =
-                                !isReady &&
-                                (workerEntry?.state === 'buffering' ||
-                                  (isNextMatch && preloadStatus?.state === 'buffering'));
+                                workerEntry?.state === 'buffering' ||
+                                (!isReady &&
+                                  isNextMatch &&
+                                  preloadStatus?.state === 'buffering');
 
                               if (!isReady && !isBuffering) return null;
 
-                              const label = isReady
-                                ? '10s Buffered'
-                                : workerEntry && workerEntry.bufferedSeconds > 0
-                                  ? `${workerEntry.bufferedSeconds}/10s`
-                                  : 'Buffering';
+                              const label =
+                                workerEntry?.state === 'buffering' && preloadFullSong
+                                  ? `${workerEntry.percent ?? 0}%`
+                                  : isFullReady
+                                    ? 'Full Buffered'
+                                    : isReady
+                                      ? '10s Buffered'
+                                      : workerEntry && workerEntry.bufferedSeconds > 0
+                                        ? `${workerEntry.bufferedSeconds}/10s`
+                                        : 'Buffering';
 
                               return (
                                 <span
                                   title={
-                                    isReady
-                                      ? 'First 10 seconds pre-buffered for instant playback & smooth crossfade'
-                                      : 'Pre-buffering first 10 seconds...'
+                                    isFullReady
+                                      ? 'Entire song pre-buffered for smooth mid-song mashup transitions'
+                                      : isReady
+                                        ? 'First 10 seconds pre-buffered for instant playback & smooth crossfade'
+                                        : preloadFullSong
+                                          ? 'Pre-buffering entire song for mashup...'
+                                          : 'Pre-buffering first 10 seconds...'
                                   }
                                   className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide ${
-                                    isReady
+                                    isReady && !isBuffering
                                       ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30'
                                       : 'bg-sky-500/15 text-sky-300 border border-sky-400/25'
                                   }`}

@@ -1491,6 +1491,22 @@ export function App() {
     });
   }, [showToast]);
 
+  const handleToggleFullSongBuffer = useCallback(() => {
+    setCrossfade((prev) => {
+      const nextFull = !prev.preloadFullSong;
+      showToast(
+        nextFull
+          ? 'Buffering entire queued songs for mid-song mashups'
+          : 'Switched back to fast 10s intro pre-buffering'
+      );
+      return {
+        ...prev,
+        preloadFullSong: nextFull,
+        preloadNextTrack: nextFull ? true : prev.preloadNextTrack,
+      };
+    });
+  }, [showToast]);
+
   // --- Link Phone (Append-Only QR Guest Queue: Fixed per Account default or Variable) ---
 
   const buildRemoteSnapshotPayload = useCallback(() => {
@@ -2495,6 +2511,7 @@ export function App() {
                 crossfadeDurationSeconds={crossfade.durationSeconds}
                 crossfadeSessionControlEnabled={crossfade.sessionControlEnabled}
                 crossfadeSessionPaused={crossfadeSessionPaused}
+                preloadFullSong={Boolean(crossfade.preloadFullSong)}
                 preloadStatus={preloadStatus}
                 prebufferMap={prebufferMap}
                 onSelectTrack={handleSelectQueueTrack}
@@ -2504,6 +2521,7 @@ export function App() {
                 onShuffleOwnQueue={handleShuffleOwnQueue}
                 onToggleCrossfadeSessionPaused={handleToggleCrossfadeSessionPaused}
                 onOpenCrossfade={() => setShowCrossfadeModal(true)}
+                onToggleFullSongBuffer={handleToggleFullSongBuffer}
                 onEditMixTransition={(idx) => setEditingMixIndex(idx)}
                 onClearMixTransition={(id) => handleSaveMixTransition(id, undefined)}
                 onCycleRepeat={handleCycleRepeat}
@@ -2623,6 +2641,7 @@ export function App() {
                 crossfadeDurationSeconds={crossfade.durationSeconds}
                 crossfadeSessionControlEnabled={crossfade.sessionControlEnabled}
                 crossfadeSessionPaused={crossfadeSessionPaused}
+                preloadFullSong={Boolean(crossfade.preloadFullSong)}
                 preloadStatus={preloadStatus}
                 prebufferMap={prebufferMap}
                 onSelectTrack={(i) => {
@@ -2635,6 +2654,7 @@ export function App() {
                 onShuffleOwnQueue={handleShuffleOwnQueue}
                 onToggleCrossfadeSessionPaused={handleToggleCrossfadeSessionPaused}
                 onOpenCrossfade={() => setShowCrossfadeModal(true)}
+                onToggleFullSongBuffer={handleToggleFullSongBuffer}
                 onEditMixTransition={(idx) => setEditingMixIndex(idx)}
                 onClearMixTransition={(id) => handleSaveMixTransition(id, undefined)}
                 onCycleRepeat={handleCycleRepeat}
@@ -2810,9 +2830,10 @@ export function App() {
         </div>
       )}
 
-      {/* Sequential 10-second background pre-bufferer for every song in the queue */}
+      {/* Sequential background pre-bufferer (10s intro or entire song for mashups) */}
       <QueuePrebufferWorker
         enabled={crossfade.preloadNextTrack}
+        mode={crossfade.preloadFullSong ? 'full-song' : 'fast-10s'}
         items={queueState.items}
         currentIndex={queueState.currentIndex}
         standbyPreloadStatus={preloadStatus}
@@ -2845,9 +2866,11 @@ export function App() {
         }
         defaultFadeDurationSeconds={crossfade.durationSeconds}
         crossfadeEnabled={crossfade.enabled && !crossfadeSessionPaused}
+        preloadFullSong={Boolean(crossfade.preloadFullSong)}
         isOutgoingCurrent={editingMixIndex !== null && editingMixIndex === queueState.currentIndex}
         currentPlaybackTime={currentTime}
         liveOutgoingDuration={duration}
+        onToggleFullSongBuffer={handleToggleFullSongBuffer}
         onSave={handleSaveMixTransition}
         onSaveAndTest={handleSaveAndTestMixTransition}
         onClose={() => setEditingMixIndex(null)}

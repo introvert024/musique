@@ -385,26 +385,51 @@ export function CrossfadeModal({
             />
           </div>
 
-          {/* Preload / Pre-Buffer All Queue Songs (10s) */}
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <div className="text-sm font-medium text-white">
-                Pre-buffer all queue songs (10s)
+          {/* Preload / Pre-Buffer Queue Songs */}
+          <div className="space-y-3.5">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <div className="text-sm font-medium text-white">
+                  Pre-buffer queue songs
+                </div>
+                <p className="text-xs text-zinc-400 mt-0.5">
+                  Silently pre-buffers upcoming queue songs ({settings.preloadFullSong ? 'entire track' : 'first 10 seconds'}) for stutter-free playback &amp; crossfades
+                </p>
               </div>
-              <p className="text-xs text-zinc-400 mt-0.5">
-                Silently pre-buffers the first 10 seconds of every song in your queue for instant playback and stutter-free crossfades
-              </p>
+              <ToggleSwitch
+                checked={settings.preloadNextTrack}
+                ariaLabel="Pre-buffer all queue songs"
+                onToggle={() =>
+                  onChange({
+                    ...settings,
+                    preloadNextTrack: !settings.preloadNextTrack,
+                  })
+                }
+              />
             </div>
-            <ToggleSwitch
-              checked={settings.preloadNextTrack}
-              ariaLabel="Pre-buffer all queue songs"
-              onToggle={() =>
-                onChange({
-                  ...settings,
-                  preloadNextTrack: !settings.preloadNextTrack,
-                })
-              }
-            />
+
+            <div className="flex items-start justify-between gap-4 pl-3 border-l-2 border-white/10">
+              <div>
+                <div className="text-xs font-semibold text-zinc-100">
+                  Buffer entire song (for Mashups)
+                </div>
+                <p className="text-[11px] text-zinc-400 mt-0.5">
+                  Sweeps and preloads entire tracks (~100%) instead of only 10s so mid-song mashups and jumps play immediately
+                </p>
+              </div>
+              <ToggleSwitch
+                checked={Boolean(settings.preloadFullSong)}
+                ariaLabel="Buffer entire song for mashups"
+                onToggle={() => {
+                  const nextFull = !settings.preloadFullSong;
+                  onChange({
+                    ...settings,
+                    preloadFullSong: nextFull,
+                    preloadNextTrack: nextFull ? true : settings.preloadNextTrack,
+                  });
+                }}
+              />
+            </div>
           </div>
 
           {/* Session Control */}

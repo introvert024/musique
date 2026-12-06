@@ -380,14 +380,18 @@ export function DualDeckPlayer({
                       const curr = e.target.getCurrentTime?.() ?? 0;
                       const dur = e.target.getDuration?.() ?? 0;
                       const frac = e.target.getVideoLoadedFraction?.() ?? 0;
+                      const bufferMode = propsRef.current.crossfade.preloadFullSong
+                        ? 'full-song'
+                        : 'fast-10s';
                       const progress = evaluateBufferProgress({
                         currentTime: curr,
                         duration: dur,
                         loadedFraction: frac,
                         elapsedMs: Date.now() - currentWarm.startedAt,
+                        mode: bufferMode,
                         startSeconds: currentWarm.startSeconds,
                         targetSeconds: TARGET_PREBUFFER_SECONDS,
-                        maxWaitMs: 7500,
+                        maxWaitMs: bufferMode === 'full-song' ? 30_000 : 7500,
                       });
                       if (!progress.ready) return;
 
@@ -785,7 +789,10 @@ export function DualDeckPlayer({
           startSeconds: desiredStartSeconds,
         });
 
-        // Failsafe if player takes longer than 8.5s to finish 10s standby warmup
+        // Failsafe if standby pre-buffer takes longer
+        const failSafeTimeoutMs = propsRef.current.crossfade.preloadFullSong
+          ? 34_000
+          : 8500;
         prebufferFailSafeRef.current = window.setTimeout(() => {
           const cur = prebufferRef.current;
           if (cur && cur.deckId === standbyDeck && cur.status === 'buffering') {
@@ -812,7 +819,7 @@ export function DualDeckPlayer({
               state: 'ready',
             });
           }
-        }, 8500);
+        }, failSafeTimeoutMs);
       } catch {
         prebufferRef.current = null;
         callbacksRef.current.onPreloadStatusChange?.(null);

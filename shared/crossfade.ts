@@ -23,6 +23,7 @@ export interface CrossfadeSettings {
   onAutoAdvance: boolean;
   sessionControlEnabled: boolean;
   preloadNextTrack: boolean;
+  preloadFullSong: boolean;
 }
 
 export const DEFAULT_CROSSFADE_SETTINGS: CrossfadeSettings = {
@@ -33,6 +34,7 @@ export const DEFAULT_CROSSFADE_SETTINGS: CrossfadeSettings = {
   onAutoAdvance: true,
   sessionControlEnabled: true,
   preloadNextTrack: true,
+  preloadFullSong: false,
 };
 
 export function clampCrossfadeDuration(seconds: number): number {

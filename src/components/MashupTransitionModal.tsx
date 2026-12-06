@@ -24,9 +24,11 @@ interface MashupTransitionModalProps {
   incoming: QueueItem | null;
   defaultFadeDurationSeconds: number;
   crossfadeEnabled: boolean;
+  preloadFullSong: boolean;
   isOutgoingCurrent: boolean;
   currentPlaybackTime: number;
   liveOutgoingDuration: number;
+  onToggleFullSongBuffer: () => void;
   onSave: (
     outgoingQueueItemId: string,
     mix: QueueMixTransition | undefined
@@ -60,9 +62,11 @@ export function MashupTransitionModal({
   incoming,
   defaultFadeDurationSeconds,
   crossfadeEnabled,
+  preloadFullSong,
   isOutgoingCurrent,
   currentPlaybackTime,
   liveOutgoingDuration,
+  onToggleFullSongBuffer,
   onSave,
   onSaveAndTest,
   onClose,
@@ -194,6 +198,31 @@ export function MashupTransitionModal({
               Note: Global Crossfade is currently disabled. Enable Crossfade in Crossfade settings to hear dual-deck blending on this transition.
             </div>
           )}
+
+          {/* Full-Song Mashup Pre-Buffer Toggle */}
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-sky-400/25 bg-sky-500/10 px-3.5 py-2.5">
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-white">
+                Buffer Entire Song for Mashups
+              </div>
+              <div className="text-[11px] text-sky-100/80">
+                {preloadFullSong
+                  ? 'Full-song pre-buffering ON (~100% of queued tracks loaded for mid-song drops)'
+                  : 'Currently buffering 10s intro only — enable to buffer full tracks across the queue'}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onToggleFullSongBuffer}
+              className={`shrink-0 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold border transition cursor-pointer ${
+                preloadFullSong
+                  ? 'bg-emerald-500 text-white border-emerald-400'
+                  : 'bg-white/10 hover:bg-white/20 text-zinc-100 border-white/15'
+              }`}
+            >
+              {preloadFullSong ? 'Full ON' : 'Enable Full'}
+            </button>
+          </div>
 
           {/* Track A -> Track B Visual Preview */}
           <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 rounded-xl bg-white/[0.03] border border-white/10 p-3">
