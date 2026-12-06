@@ -39,6 +39,62 @@ export interface HeadphoneCuePreviewPayload {
   updatedAt: number;
 }
 
+export type AudioRoutingMode = 'main' | 'cue';
+
+export interface AudioRoutingStatePayload {
+  mainDeviceId: string;
+  mainDeviceLabel: string;
+  cueDeviceId: string;
+  cueDeviceLabel: string;
+  activeMode: AudioRoutingMode;
+  activeDeviceId: string;
+  activeDeviceLabel: string;
+  mainVolume: number;
+  cueVolume: number;
+  updatedAt: number;
+}
+
+/**
+ * Resolves which physical output device should currently receive live YouTube audio:
+ * uses Headphone Cue only when inline headphone preview is actively running and a
+ * cue device is selected; otherwise falls back to Main Room / AUX Output.
+ */
+export function resolveActiveAudioSinkId(opts: {
+  isInlineCuePlaying: boolean;
+  mainDeviceId: string;
+  cueDeviceId: string;
+}): { mode: AudioRoutingMode; deviceId: string } {
+  if (opts.isInlineCuePlaying && opts.cueDeviceId) {
+    return { mode: 'cue', deviceId: opts.cueDeviceId };
+  }
+  return { mode: 'main', deviceId: opts.mainDeviceId || 'default' };
+}
+
+/**
+ * Converts a stored device ID ('default', '', or hardware ID) into the exact string
+ * expected by `HTMLMediaElement.setSinkId()` and `setPreferredSinkId()`.
+ */
+export function toSinkIdArgument(deviceId?: string): string {
+  if (!deviceId || deviceId === 'default') return '';
+  return deviceId;
+}
+
+/**
+ * Resolves a human-readable device label from discovered audio devices.
+ */
+export function resolveAudioDeviceLabel(
+  devices: AudioOutputDeviceInfo[],
+  deviceId: string,
+  fallbackLabel: string
+): string {
+  if (!deviceId || deviceId === 'default') {
+    const def = devices.find((d) => d.id === 'default');
+    return def?.label || fallbackLabel;
+  }
+  const match = devices.find((d) => d.id === deviceId);
+  return match?.label || fallbackLabel;
+}
+
 export const AUDIO_CATEGORY_LABELS: Record<AudioDeviceCategory, string> = {
   default: 'System Default',
   bluetooth: 'Bluetooth',

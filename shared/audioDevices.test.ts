@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   classifyAudioDeviceCategory,
   parseWindowsAudioDevicesJson,
+  resolveActiveAudioSinkId,
+  resolveAudioDeviceLabel,
+  toSinkIdArgument,
 } from './audioDevices.js';
 
 describe('audioDevices', () => {
@@ -54,5 +57,55 @@ describe('audioDevices', () => {
     );
     expect(single).toHaveLength(1);
     expect(single[0].category).toBe('aux');
+  });
+
+  it('resolves active audio sink between Main AUX and Headphone Cue and formats sinkId', () => {
+    expect(
+      resolveActiveAudioSinkId({
+        isInlineCuePlaying: false,
+        mainDeviceId: 'aux-realtek-1',
+        cueDeviceId: 'bt-redmi-2',
+      })
+    ).toEqual({ mode: 'main', deviceId: 'aux-realtek-1' });
+
+    expect(
+      resolveActiveAudioSinkId({
+        isInlineCuePlaying: true,
+        mainDeviceId: 'aux-realtek-1',
+        cueDeviceId: 'bt-redmi-2',
+      })
+    ).toEqual({ mode: 'cue', deviceId: 'bt-redmi-2' });
+
+    // Falls back to Main AUX when inline cue is active but no cue device was chosen
+    expect(
+      resolveActiveAudioSinkId({
+        isInlineCuePlaying: true,
+        mainDeviceId: 'aux-realtek-1',
+        cueDeviceId: '',
+      })
+    ).toEqual({ mode: 'main', deviceId: 'aux-realtek-1' });
+
+    expect(toSinkIdArgument('default')).toBe('');
+    expect(toSinkIdArgument('')).toBe('');
+    expect(toSinkIdArgument('hw-sink-123')).toBe('hw-sink-123');
+
+    expect(
+      resolveAudioDeviceLabel(
+        [
+          {
+            id: 'aux-realtek-1',
+            label: 'Speakers (Realtek(R) Audio)',
+            category: 'aux',
+            source: 'browser',
+            canRouteSinkId: true,
+          },
+        ],
+        'aux-realtek-1',
+        'Fallback Speaker'
+      )
+    ).toBe('Speakers (Realtek(R) Audio)');
+    expect(resolveAudioDeviceLabel([], 'missing-id', 'Fallback Speaker')).toBe(
+      'Fallback Speaker'
+    );
   });
 });

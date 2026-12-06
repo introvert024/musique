@@ -1,3 +1,4 @@
+import type { AudioRoutingStatePayload } from './audioDevices.js';
 import type { CrossfadeSettings } from './crossfade.js';
 
 export type TrackSource = 'ytmusic' | 'youtube' | 'url';
@@ -167,7 +168,27 @@ export type SyncMessage =
       outgoingQueueItemId: string;
       mix: QueueMixTransition;
     }
-  | { type: 'CMD_TRACK_ENDED'; senderId: string };
+  | { type: 'CMD_TRACK_ENDED'; senderId: string }
+  | { type: 'REQUEST_AUDIO_ROUTING'; senderId: string }
+  | {
+      type: 'STATE_AUDIO_ROUTING';
+      senderId: string;
+      payload: AudioRoutingStatePayload;
+    }
+  | {
+      type: 'AUDIO_BRIDGE_STATUS';
+      senderId: string;
+      active: boolean;
+      activeDeviceId: string;
+      activeDeviceLabel: string;
+      error?: string;
+    }
+  | {
+      type: 'CMD_AUDIO_BRIDGE_PING';
+      senderId: string;
+      deviceId?: string;
+      volumePct?: number;
+    };
 
 export type RemoteQrMode = 'fixed' | 'variable';
 export type QrOverlayLayout = 'corner' | 'fullscreen';

@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
+import { AudioBridgeView } from './components/AudioBridgeView.tsx';
 import { DedicatedDisplayView } from './components/DedicatedDisplayView.tsx';
 import { HeadphoneCueView } from './components/HeadphoneCueView.tsx';
 import { PhoneGuestView } from './components/PhoneGuestView.tsx';
@@ -8,6 +9,8 @@ import { QrPopoutView } from './components/QrPopoutView.tsx';
 import './index.css';
 
 const params = new URLSearchParams(window.location.search);
+const isAudioBridgeRoute =
+  window.location.pathname === '/audio-bridge' || params.get('audio-bridge') === '1';
 const isDedicatedRoute =
   window.location.pathname === '/display' || params.get('display') === '1';
 const isQrRoute =
@@ -19,7 +22,9 @@ const isRemoteRoute =
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    {isRemoteRoute ? (
+    {isAudioBridgeRoute ? (
+      <AudioBridgeView />
+    ) : isRemoteRoute ? (
       <PhoneGuestView />
     ) : isCueRoute ? (
       <HeadphoneCueView />

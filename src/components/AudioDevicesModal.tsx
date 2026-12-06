@@ -1,10 +1,13 @@
 import { useState } from 'react';
 import {
+  AudioWaveform,
   Bluetooth,
   Check,
+  ExternalLink,
   Headphones,
   Laptop,
   Monitor,
+  Radio,
   RefreshCw,
   Speaker,
   Unlock,
@@ -28,12 +31,16 @@ interface AudioDevicesModalProps {
   scanning: boolean;
   supportsPreferredSinkId: boolean;
   supportsSelectAudioOutput: boolean;
+  audioBridgeActive?: boolean;
+  audioBridgeDeviceLabel?: string;
+  audioBridgeError?: string | null;
   onSelectMainDevice: (deviceId: string) => void;
   onSelectCueDevice: (deviceId: string) => void;
   onScanDevices: () => Promise<void>;
   onPickAudioOutputNative: (target: 'main' | 'cue') => Promise<void>;
   onUnlockLabels: () => Promise<boolean>;
   onPingDevice: (deviceId?: string) => Promise<{ ok: boolean; error?: string }>;
+  onOpenAudioBridge?: () => boolean | void;
   onClose: () => void;
 }
 
@@ -70,12 +77,16 @@ export function AudioDevicesModal({
   scanning,
   supportsPreferredSinkId,
   supportsSelectAudioOutput,
+  audioBridgeActive = false,
+  audioBridgeDeviceLabel = '',
+  audioBridgeError = null,
   onSelectMainDevice,
   onSelectCueDevice,
   onScanDevices,
   onPickAudioOutputNative,
   onUnlockLabels,
   onPingDevice,
+  onOpenAudioBridge,
   onClose,
 }: AudioDevicesModalProps) {
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -349,18 +360,71 @@ export function AudioDevicesModal({
             )}
           </div>
 
-          {/* Honest Browser Capability Note */}
-          <div className="rounded-xl border border-white/10 bg-black/40 px-3.5 py-2.5 text-[11px] text-zinc-400 leading-relaxed">
-            {supportsPreferredSinkId ? (
-              <span>
-                <strong className="text-emerald-300">Per-Window Audio Routing Ready:</strong> This browser supports <code className="text-zinc-200">setPreferredSinkId()</code>, allowing the Headphone Cue window to route YouTube decks to your Bluetooth / wired headphones separately from Main AUX.
-              </span>
-            ) : (
-              <span>
-                <strong className="text-amber-300">Note on YouTube Audio Split:</strong> Current browser lacks <code className="text-zinc-200">setPreferredSinkId()</code> for cross-origin YouTube iframes (Chrome 133+ feature). Test Chime (<Volume2 className="w-3 h-3 inline" />) routes directly to any selected headphone device via Web Audio <code className="text-zinc-200">sinkId</code>; for full separate YouTube Cue playback on older browsers, assign your Cue browser window output in Windows Sound Mixer.
-              </span>
-            )}
-          </div>
+          {/* Live YouTube Audio Output Routing Card */}
+          {audioBridgeActive ? (
+            <div className="rounded-xl border border-emerald-400/40 bg-emerald-950/25 px-3.5 py-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-1 min-w-0 flex-1">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-200">
+                  <Radio className="w-3.5 h-3.5 text-emerald-400 animate-pulse" />
+                  <span>Live YouTube Audio Bridge Active</span>
+                </div>
+                <p className="text-[11px] text-zinc-300 leading-relaxed">
+                  YouTube playback is isolated from Windows Default and routed to{' '}
+                  <strong className="text-white">
+                    {audioBridgeDeviceLabel || 'your selected output'}
+                  </strong>
+                  . Switching Main AUX or clicking &ldquo;Test in Headphones&rdquo; updates live hardware output immediately.
+                </p>
+              </div>
+              {onOpenAudioBridge && (
+                <button
+                  type="button"
+                  onClick={() => onOpenAudioBridge()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/45 px-3 py-1.5 text-xs font-semibold text-emerald-100 cursor-pointer shrink-0"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>Bridge Window</span>
+                </button>
+              )}
+            </div>
+          ) : supportsPreferredSinkId ? (
+            <div className="rounded-xl border border-emerald-400/25 bg-black/40 px-3.5 py-2.5 text-[11px] text-zinc-300 leading-relaxed">
+              <strong className="text-emerald-300">Native Per-Window Audio Routing Ready:</strong> This browser supports <code className="text-zinc-200">setPreferredSinkId()</code>, routing YouTube audio directly to your Main AUX vs Headphone Cue selection.
+            </div>
+          ) : (
+            <div className="rounded-xl border border-amber-400/35 bg-gradient-to-r from-amber-950/35 via-[#0e121e] to-sky-950/35 px-3.5 py-3 space-y-2.5">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="space-y-1 min-w-0 flex-1 text-[11px] text-zinc-300 leading-relaxed">
+                  <div className="font-bold text-amber-200 flex items-center gap-1.5 text-xs">
+                    <AudioWaveform className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Break YouTube Audio Out of Windows Default</span>
+                  </div>
+                  <p>
+                    <strong className="text-white">Test Ping</strong> uses Web Audio <code className="text-zinc-200">sinkId</code>, but Edge/Chrome sends YouTube iframes to <strong className="text-white">Windows Default</strong> unless you enable the Audio Output Bridge below.
+                  </p>
+                  <p className="text-zinc-400">
+                    1. Click <strong className="text-emerald-300">Start Audio Output Bridge</strong> {'->'} 2. Pick the <strong className="text-white">musique</strong> tab (keep <em>Also share tab audio</em> ON) {'->'} 3. Minimize that small window.
+                  </p>
+                </div>
+
+                {onOpenAudioBridge && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenAudioBridge()}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 px-3.5 py-2 text-xs font-bold text-slate-950 shadow-lg cursor-pointer shrink-0"
+                  >
+                    <AudioWaveform className="w-3.5 h-3.5" />
+                    <span>Start Audio Output Bridge</span>
+                  </button>
+                )}
+              </div>
+              {audioBridgeError && (
+                <div className="rounded-lg border border-amber-400/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200">
+                  {audioBridgeError}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </div>

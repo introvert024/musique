@@ -6,6 +6,7 @@ import {
   Headphones,
   Pause,
   Play,
+  Radio,
   RefreshCw,
   RotateCcw,
   Sparkles,
@@ -53,6 +54,8 @@ interface MashupTransitionModalProps {
   scanningAudio: boolean;
   supportsSelectAudioOutput: boolean;
   supportsPreferredSinkId: boolean;
+  audioBridgeActive?: boolean;
+  onOpenAudioBridge?: () => boolean | void;
   onSelectCueDevice: (deviceId: string) => void;
   onCueVolumeChange: (volume: number) => void;
   onToggleCueMute: () => void;
@@ -327,6 +330,8 @@ export function MashupTransitionModal({
   scanningAudio,
   supportsSelectAudioOutput,
   supportsPreferredSinkId,
+  audioBridgeActive = false,
+  onOpenAudioBridge,
   onSelectCueDevice,
   onCueVolumeChange,
   onToggleCueMute,
@@ -1165,6 +1170,29 @@ export function MashupTransitionModal({
                   <Volume2 className="w-3 h-3" />
                   <span>Ping</span>
                 </button>
+
+                {audioBridgeActive ? (
+                  <span
+                    title="YouTube audio is actively routed through the Audio Output Bridge"
+                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/20 border border-emerald-400/40 px-2 py-1 text-[10px] font-semibold text-emerald-200 whitespace-nowrap"
+                  >
+                    <Radio className="w-3 h-3 text-emerald-400 animate-pulse" />
+                    <span>Routed</span>
+                  </span>
+                ) : (
+                  !supportsPreferredSinkId &&
+                  onOpenAudioBridge && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenAudioBridge()}
+                      title="Route real YouTube audio away from Windows Default so Main plays on Speakers/AUX and Test in Headphones plays in your Headphones"
+                      className="inline-flex items-center gap-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 px-2 py-1 text-[11px] font-medium text-sky-200 cursor-pointer whitespace-nowrap"
+                    >
+                      <AudioWaveform className="w-3 h-3" />
+                      <span>Route Output</span>
+                    </button>
+                  )
+                )}
 
                 <button
                   type="button"

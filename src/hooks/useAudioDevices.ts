@@ -1,9 +1,16 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   classifyAudioDeviceCategory,
+  toSinkIdArgument,
   type AudioOutputDeviceInfo,
+  type AudioRoutingStatePayload,
   type HostAudioDevicesResponse,
 } from '../../shared/audioDevices.js';
+import {
+  MusiqueSyncBus,
+  createSyncSenderId,
+  saveAudioRoutingSnapshot,
+} from '../utils/sync.js';
 
 const MAIN_AUDIO_KEY = 'musique.mainAudioDeviceId.v1';
 const CUE_AUDIO_KEY = 'musique.cueAudioDeviceId.v1';
@@ -38,6 +45,10 @@ interface AudioContextWithSinkId extends AudioContext {
   setSinkId?: (sinkId: string) => Promise<void>;
 }
 
+type HTMLMediaElementWithSinkId = HTMLMediaElement & {
+  setSinkId?: (sinkId: string) => Promise<void>;
+};
+
 function loadSavedDeviceId(key: string, fallback = ''): string {
   try {
     return localStorage.getItem(key) || fallback;
@@ -62,18 +73,55 @@ export function checkAudioRoutingCapabilities(win: Window = window): {
   supportsPreferredSinkId: boolean;
   supportsSelectAudioOutput: boolean;
   supportsAudioContextSinkId: boolean;
+  supportsElementSinkId: boolean;
+  supportsTabCaptureBridge: boolean;
 } {
   const md = win.navigator?.mediaDevices as MediaDevicesWithAudioOutput | undefined;
   const AudioCtx = (win as unknown as {
     AudioContext?: typeof AudioContext & { prototype?: AudioContextWithSinkId };
   }).AudioContext;
+  const MediaElProto = (win as unknown as {
+    HTMLMediaElement?: { prototype?: HTMLMediaElementWithSinkId };
+  }).HTMLMediaElement?.prototype;
   return {
     supportsPreferredSinkId: Boolean(md && typeof md.setPreferredSinkId === 'function'),
     supportsSelectAudioOutput: Boolean(md && typeof md.selectAudioOutput === 'function'),
     supportsAudioContextSinkId: Boolean(
       AudioCtx?.prototype && typeof AudioCtx.prototype.setSinkId === 'function'
     ),
+    supportsElementSinkId: Boolean(
+      MediaElProto && typeof MediaElProto.setSinkId === 'function'
+    ),
+    supportsTabCaptureBridge: Boolean(md && typeof md.getDisplayMedia === 'function'),
   };
+}
+
+/**
+ * Applies `.setSinkId()` on a same-origin HTMLAudioElement / HTMLVideoElement cleanly.
+ */
+export async function setElementAudioSinkId(
+  element: HTMLMediaElement,
+  deviceId?: string
+): Promise<{ ok: boolean; error?: string }> {
+  const mediaEl = element as HTMLMediaElementWithSinkId;
+  if (typeof mediaEl.setSinkId !== 'function') {
+    return {
+      ok: false,
+      error: 'Browser does not support HTMLMediaElement.setSinkId().',
+    };
+  }
+  try {
+    await mediaEl.setSinkId(toSinkIdArgument(deviceId));
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : 'Unable to route audio element to selected output device.',
+    };
+  }
 }
 
 /**
@@ -97,7 +145,7 @@ export async function applyWindowPreferredAudioOutput(
 
   try {
     // Empty string resets to system default in the spec; 'default' uses default sink
-    await md.setPreferredSinkId(deviceId === 'default' ? '' : deviceId);
+    await md.setPreferredSinkId(toSinkIdArgument(deviceId));
     return { ok: true };
   } catch (err) {
     return {
@@ -192,7 +240,36 @@ export function useAudioDevices() {
     loadSavedCueMuted()
   );
 
+  const [audioBridgeActive, setAudioBridgeActive] = useState<boolean>(false);
+  const [audioBridgeDeviceLabel, setAudioBridgeDeviceLabel] = useState<string>('');
+  const [audioBridgeError, setAudioBridgeError] = useState<string | null>(null);
+  const audioBridgeActiveRef = useRef<boolean>(false);
+  const bridgeWinRef = useRef<Window | null>(null);
+  const bridgeBusRef = useRef<MusiqueSyncBus | null>(null);
+  const bridgeSenderId = useMemo(() => createSyncSenderId(), []);
+
   const capabilities = useMemo(() => checkAudioRoutingCapabilities(window), []);
+
+  useEffect(() => {
+    audioBridgeActiveRef.current = audioBridgeActive;
+  }, [audioBridgeActive]);
+
+  useEffect(() => {
+    const bus = new MusiqueSyncBus();
+    bridgeBusRef.current = bus;
+    const unsub = bus.subscribe((msg) => {
+      if (msg.type === 'AUDIO_BRIDGE_STATUS') {
+        setAudioBridgeActive(Boolean(msg.active));
+        setAudioBridgeDeviceLabel(msg.activeDeviceLabel || '');
+        setAudioBridgeError(msg.error || null);
+      }
+    });
+    return () => {
+      unsub();
+      bus.close();
+      bridgeBusRef.current = null;
+    };
+  }, []);
 
   const setMainDeviceId = useCallback((id: string) => {
     const next = id || 'default';
@@ -362,6 +439,59 @@ export function useAudioDevices() {
     [mergedDevices, cueDeviceId]
   );
 
+  const openAudioBridgeWindow = useCallback(
+    (routingState?: AudioRoutingStatePayload): boolean => {
+      if (routingState) {
+        saveAudioRoutingSnapshot(routingState);
+        bridgeBusRef.current?.post({
+          type: 'STATE_AUDIO_ROUTING',
+          senderId: bridgeSenderId,
+          payload: routingState,
+        });
+      }
+      if (bridgeWinRef.current && !bridgeWinRef.current.closed) {
+        bridgeWinRef.current.focus();
+        return true;
+      }
+      const win = window.open(
+        '/audio-bridge',
+        'musique-audio-bridge',
+        'popup=yes,width=480,height=600,resizable=yes'
+      );
+      if (!win) {
+        setAudioBridgeError(
+          'Pop-up window blocked by browser. Allow pop-ups for localhost / musique or open /audio-bridge in a new tab.'
+        );
+        return false;
+      }
+      setAudioBridgeError(null);
+      bridgeWinRef.current = win;
+      return true;
+    },
+    [bridgeSenderId]
+  );
+
+  const pingAudioDevice = useCallback(
+    async (
+      deviceId?: string,
+      volumePct = 85
+    ): Promise<{ ok: boolean; error?: string }> => {
+      if (audioBridgeActiveRef.current && bridgeBusRef.current) {
+        // When main tab is locally muted via suppressLocalAudioPlayback, play ping
+        // from the unmuted Audio Output Bridge window so it hits the target device directly.
+        bridgeBusRef.current.post({
+          type: 'CMD_AUDIO_BRIDGE_PING',
+          senderId: bridgeSenderId,
+          deviceId,
+          volumePct,
+        });
+        return { ok: true };
+      }
+      return playDeviceVerificationChime(deviceId, window, volumePct);
+    },
+    [bridgeSenderId]
+  );
+
   return {
     browserDevices,
     routableBrowserDevices,
@@ -383,8 +513,13 @@ export function useAudioDevices() {
     scanning,
     lastScanError,
     capabilities,
+    audioBridgeActive,
+    audioBridgeDeviceLabel,
+    audioBridgeError,
     scanDevices,
     pickAudioOutputNative,
     unlockAudioLabels,
+    openAudioBridgeWindow,
+    pingAudioDevice,
   };
 }

@@ -13,6 +13,11 @@ import {
   Smartphone,
 } from 'lucide-react';
 import {
+  resolveActiveAudioSinkId,
+  resolveAudioDeviceLabel,
+  type AudioRoutingStatePayload,
+} from '../shared/audioDevices.js';
+import {
   evaluateOutgoingCrossfadeTrigger,
   isMatchingMixTransition,
   shouldCrossfadeOnTrigger,
@@ -70,7 +75,6 @@ import { SearchPane } from './components/SearchPane.js';
 import { StagePane } from './components/StagePane.js';
 import {
   applyWindowPreferredAudioOutput,
-  playDeviceVerificationChime,
   useAudioDevices,
 } from './hooks/useAudioDevices.js';
 import { useTrackLyrics } from './hooks/useTrackLyrics.js';
@@ -113,7 +117,11 @@ import {
   saveSavedQueues,
   saveSettings,
 } from './utils/storage.js';
-import { MusiqueSyncBus, createSyncSenderId } from './utils/sync.js';
+import {
+  MusiqueSyncBus,
+  createSyncSenderId,
+  saveAudioRoutingSnapshot,
+} from './utils/sync.js';
 import { loadYouTubeIframeApi, type YTPlayerInstance } from './utils/ytApiLoader.js';
 
 interface BoxRect {
@@ -223,6 +231,46 @@ export function App() {
   const [isInlineCuePlaying, setIsInlineCuePlaying] = useState<boolean>(false);
   const [editingMixIndex, setEditingMixIndex] = useState<number | null>(null);
   const audioDevices = useAudioDevices();
+  const audioRoutingState = useMemo<AudioRoutingStatePayload>(() => {
+    const resolved = resolveActiveAudioSinkId({
+      isInlineCuePlaying,
+      mainDeviceId: audioDevices.mainDeviceId,
+      cueDeviceId: audioDevices.cueDeviceId,
+    });
+    const mainLabel = resolveAudioDeviceLabel(
+      audioDevices.mergedDevices,
+      audioDevices.mainDeviceId,
+      'System Default (Current Speakers / AUX)'
+    );
+    const cueLabel = resolveAudioDeviceLabel(
+      audioDevices.mergedDevices,
+      audioDevices.cueDeviceId,
+      audioDevices.cueDeviceId ? 'Selected Headphones' : 'Not selected'
+    );
+    return {
+      mainDeviceId: audioDevices.mainDeviceId,
+      mainDeviceLabel: mainLabel,
+      cueDeviceId: audioDevices.cueDeviceId,
+      cueDeviceLabel: cueLabel,
+      activeMode: resolved.mode,
+      activeDeviceId: resolved.deviceId,
+      activeDeviceLabel: resolved.mode === 'cue' ? cueLabel : mainLabel,
+      mainVolume: muted ? 0 : volume,
+      cueVolume: audioDevices.cueMuted ? 0 : audioDevices.cueVolume,
+      updatedAt: Date.now(),
+    };
+  }, [
+    audioDevices.cueDeviceId,
+    audioDevices.cueMuted,
+    audioDevices.cueVolume,
+    audioDevices.mainDeviceId,
+    audioDevices.mergedDevices,
+    isInlineCuePlaying,
+    muted,
+    volume,
+  ]);
+  const audioRoutingRef = useRef<AudioRoutingStatePayload>(audioRoutingState);
+  audioRoutingRef.current = audioRoutingState;
   const [isCrossfading, setIsCrossfading] = useState<boolean>(false);
   const [preloadStatus, setPreloadStatus] = useState<PreloadStatus | null>(null);
   const [prebufferMap, setPrebufferMap] = useState<PrebufferMap>({});
@@ -858,6 +906,13 @@ export function App() {
         case 'REQUEST_STATE':
         case 'DEDICATED_READY':
           broadcastSnapshot();
+          break;
+        case 'REQUEST_AUDIO_ROUTING':
+          bus.post({
+            type: 'STATE_AUDIO_ROUTING',
+            senderId,
+            payload: audioRoutingRef.current,
+          });
           break;
         case 'DEDICATED_PLAYING':
           if (
@@ -1497,20 +1552,21 @@ export function App() {
     });
   }, [audioDevices, senderId]);
 
-  // Switch window audio output between Main AUX and Headphones during inline Cue Preview
+  // Switch active audio output between Main AUX and Headphones across both the Audio Output Bridge and native setPreferredSinkId()
   useEffect(() => {
-    if (!audioDevices.capabilities.supportsPreferredSinkId) return;
-    const targetSink =
-      isInlineCuePlaying && audioDevices.cueDeviceId
-        ? audioDevices.cueDeviceId
-        : audioDevices.mainDeviceId;
-    if (!targetSink) return;
-    void applyWindowPreferredAudioOutput(window, targetSink);
+    saveAudioRoutingSnapshot(audioRoutingState);
+    syncBusRef.current?.post({
+      type: 'STATE_AUDIO_ROUTING',
+      senderId,
+      payload: audioRoutingState,
+    });
+    if (audioDevices.capabilities.supportsPreferredSinkId) {
+      void applyWindowPreferredAudioOutput(window, audioRoutingState.activeDeviceId);
+    }
   }, [
-    isInlineCuePlaying,
-    audioDevices.cueDeviceId,
-    audioDevices.mainDeviceId,
+    audioRoutingState,
     audioDevices.capabilities.supportsPreferredSinkId,
+    senderId,
   ]);
 
   const handleSaveQueueAs = useCallback(
@@ -2346,12 +2402,28 @@ export function App() {
           <button
             type="button"
             onClick={() => setShowAudioDevicesModal(true)}
-            title="Detect laptop audio devices & route Main AUX vs Headphones"
-            className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 px-2.5 py-1 text-xs font-medium text-zinc-200 transition cursor-pointer ml-1"
+            title={
+              audioDevices.audioBridgeActive
+                ? `Live Audio Bridge Routed: ${audioDevices.audioBridgeDeviceLabel || audioRoutingState.activeDeviceLabel}`
+                : 'Detect laptop audio devices & route Main AUX vs Headphones'
+            }
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition cursor-pointer ml-1 ${
+              audioDevices.audioBridgeActive
+                ? 'bg-emerald-500/20 hover:bg-emerald-500/30 border-emerald-400/45 text-emerald-100'
+                : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/15 text-zinc-200'
+            }`}
           >
-            <Headphones className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <Headphones
+              className={`w-3.5 h-3.5 shrink-0 ${
+                audioDevices.audioBridgeActive ? 'text-emerald-300' : 'text-emerald-400'
+              }`}
+            />
             <span>
-              Audio{audioDevices.mergedDevices.length > 0 ? ` (${audioDevices.mergedDevices.length})` : ''}
+              {audioDevices.audioBridgeActive
+                ? isInlineCuePlaying
+                  ? 'Audio • HP Cue'
+                  : 'Audio • AUX Live'
+                : `Audio${audioDevices.mergedDevices.length > 0 ? ` (${audioDevices.mergedDevices.length})` : ''}`}
             </span>
           </button>
         </div>
@@ -3057,6 +3129,8 @@ export function App() {
         scanningAudio={audioDevices.scanning}
         supportsSelectAudioOutput={audioDevices.capabilities.supportsSelectAudioOutput}
         supportsPreferredSinkId={audioDevices.capabilities.supportsPreferredSinkId}
+        audioBridgeActive={audioDevices.audioBridgeActive}
+        onOpenAudioBridge={() => audioDevices.openAudioBridgeWindow(audioRoutingState)}
         onSelectCueDevice={audioDevices.setCueDeviceId}
         onCueVolumeChange={handleCueVolumeChange}
         onToggleCueMute={handleToggleCueMute}
@@ -3070,9 +3144,8 @@ export function App() {
         }}
         onUnlockAudioLabels={audioDevices.unlockAudioLabels}
         onPingCueDevice={(id) =>
-          playDeviceVerificationChime(
+          audioDevices.pingAudioDevice(
             id,
-            window,
             audioDevices.cueMuted ? 0 : audioDevices.cueVolume
           )
         }
@@ -3096,10 +3169,10 @@ export function App() {
         scanning={audioDevices.scanning}
         supportsPreferredSinkId={audioDevices.capabilities.supportsPreferredSinkId}
         supportsSelectAudioOutput={audioDevices.capabilities.supportsSelectAudioOutput}
-        onSelectMainDevice={async (id) => {
-          audioDevices.setMainDeviceId(id);
-          await applyWindowPreferredAudioOutput(window, id);
-        }}
+        audioBridgeActive={audioDevices.audioBridgeActive}
+        audioBridgeDeviceLabel={audioDevices.audioBridgeDeviceLabel}
+        audioBridgeError={audioDevices.audioBridgeError}
+        onSelectMainDevice={(id) => audioDevices.setMainDeviceId(id)}
         onSelectCueDevice={audioDevices.setCueDeviceId}
         onScanDevices={audioDevices.scanDevices}
         onPickAudioOutputNative={async (target) => {
@@ -3107,7 +3180,6 @@ export function App() {
           if (!picked) return;
           if (target === 'main') {
             audioDevices.setMainDeviceId(picked.id);
-            await applyWindowPreferredAudioOutput(window, picked.id);
           } else {
             audioDevices.setCueDeviceId(picked.id);
           }
@@ -3117,9 +3189,8 @@ export function App() {
         }}
         onUnlockLabels={audioDevices.unlockAudioLabels}
         onPingDevice={(id) =>
-          playDeviceVerificationChime(
+          audioDevices.pingAudioDevice(
             id,
-            window,
             id && id === audioDevices.mainDeviceId
               ? muted
                 ? 0
@@ -3129,6 +3200,7 @@ export function App() {
                 : audioDevices.cueVolume
           )
         }
+        onOpenAudioBridge={() => audioDevices.openAudioBridgeWindow(audioRoutingState)}
         onClose={() => setShowAudioDevicesModal(false)}
       />
 
