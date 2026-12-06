@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   evaluateCrossfadeGains,
   shouldCrossfadeOnTrigger,
+  type CrossfadeCurve,
   type CrossfadeSettings,
 } from '../../shared/crossfade.js';
 import {
@@ -23,6 +24,7 @@ export interface DualDeckTarget {
   trigger: 'manual' | 'auto' | 'instant';
   resumeTime?: number;
   fadeDurationSeconds?: number;
+  fadeCurve?: CrossfadeCurve;
 }
 
 export interface PreloadStatus {
@@ -238,7 +240,7 @@ export function DualDeckPlayer({
       const progress = Math.min(1, Math.max(0, elapsed / durationMs));
       const { outgoing, incoming } = evaluateCrossfadeGains(
         progress,
-        propsRef.current.crossfade.curve
+        propsRef.current.target?.fadeCurve ?? propsRef.current.crossfade.curve
       );
 
       const effVol = getEffectiveVolume();

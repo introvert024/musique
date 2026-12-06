@@ -62,6 +62,7 @@ describe('crossfade curve math and trigger rules', () => {
       mixOutAtSeconds: 75,
       nextStartAtSeconds: 42,
       fadeDurationSeconds: 8.5,
+      fadeCurve: 'equal-power' as const,
     };
 
     // Before mid-song mix-out point: does not trigger even though track is playing
@@ -76,6 +77,7 @@ describe('crossfade curve math and trigger rules', () => {
     expect(before.shouldTrigger).toBe(false);
     expect(before.fadeDurationSeconds).toBe(8.5);
     expect(before.nextStartAtSeconds).toBe(42);
+    expect(before.fadeCurve).toBe('equal-power');
 
     // At/past mid-song mix-out point: triggers immediately into Track B's 0:42 drop
     const atPoint = evaluateOutgoingCrossfadeTrigger({
@@ -89,6 +91,7 @@ describe('crossfade curve math and trigger rules', () => {
     expect(atPoint.shouldTrigger).toBe(true);
     expect(atPoint.fadeDurationSeconds).toBe(8.5);
     expect(atPoint.nextStartAtSeconds).toBe(42);
+    expect(atPoint.fadeCurve).toBe('equal-power');
 
     // If queue was reordered so Song C follows instead of Song B, mashup override is ignored cleanly
     expect(isMatchingMixTransition(mix, 'song-c')).toBe(false);

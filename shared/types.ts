@@ -1,5 +1,5 @@
 import type { AudioRoutingStatePayload } from './audioDevices.js';
-import type { CrossfadeSettings } from './crossfade.js';
+import type { CrossfadeCurve, CrossfadeSettings } from './crossfade.js';
 
 export type TrackSource = 'ytmusic' | 'youtube' | 'url';
 
@@ -25,6 +25,8 @@ export interface QueueMixTransition {
   nextStartAtSeconds?: number;
   /** Custom crossfade duration in seconds for this transition (undefined = global setting) */
   fadeDurationSeconds?: number;
+  /** Custom crossfade blend curve for this transition (undefined = global curve setting) */
+  fadeCurve?: CrossfadeCurve;
 }
 
 export interface QueueItem extends Track {

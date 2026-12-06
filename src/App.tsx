@@ -21,6 +21,7 @@ import {
   evaluateOutgoingCrossfadeTrigger,
   isMatchingMixTransition,
   shouldCrossfadeOnTrigger,
+  type CrossfadeCurve,
   type CrossfadeSettings,
 } from '../shared/crossfade.js';
 import {
@@ -284,6 +285,7 @@ export function App() {
     trigger: 'manual' | 'auto' | 'instant';
     nonce: number;
     fadeDurationSeconds?: number;
+    fadeCurve?: CrossfadeCurve;
   }>({ trigger: 'instant', nonce: 0 });
   const autoCrossfadeItemRef = useRef<string | null>(null);
   const [seekRequest, setSeekRequest] = useState<{ seconds: number; nonce: number } | null>(
@@ -706,14 +708,23 @@ export function App() {
   const getPairMixTransition = useCallback(
     (outgoing: QueueItem | undefined, incoming: QueueItem | undefined) => {
       if (!outgoing || !incoming) {
-        return { startSeconds: 0, fadeDurationSeconds: undefined };
+        return {
+          startSeconds: 0,
+          fadeDurationSeconds: undefined,
+          fadeCurve: undefined,
+        };
       }
       if (!isMatchingMixTransition(outgoing.mixTransition, incoming.queueItemId)) {
-        return { startSeconds: 0, fadeDurationSeconds: undefined };
+        return {
+          startSeconds: 0,
+          fadeDurationSeconds: undefined,
+          fadeCurve: undefined,
+        };
       }
       return {
         startSeconds: Math.max(0, outgoing.mixTransition?.nextStartAtSeconds ?? 0),
         fadeDurationSeconds: outgoing.mixTransition?.fadeDurationSeconds,
+        fadeCurve: outgoing.mixTransition?.fadeCurve,
       };
     },
     []
@@ -763,6 +774,7 @@ export function App() {
       trigger: 'auto',
       nonce: t.nonce + 1,
       fadeDurationSeconds: pairMix.fadeDurationSeconds,
+      fadeCurve: pairMix.fadeCurve,
     }));
     setQueueState((prev) => ({ ...prev, currentIndex: res.nextIndex }));
     setIsPlaying(true);
@@ -808,6 +820,7 @@ export function App() {
         trigger: 'auto',
         nonce: t.nonce + 1,
         fadeDurationSeconds: evalRes.fadeDurationSeconds,
+        fadeCurve: evalRes.fadeCurve,
       }));
       if (!adv.replaySame) {
         setQueueState((prev) => ({ ...prev, currentIndex: adv.nextIndex }));
@@ -839,6 +852,7 @@ export function App() {
       trigger: 'manual',
       nonce: t.nonce + 1,
       fadeDurationSeconds: pairMix.fadeDurationSeconds,
+      fadeCurve: pairMix.fadeCurve,
     }));
     setQueueState((prev) => ({ ...prev, currentIndex: nextIdx }));
     setIsPlaying(true);
@@ -2317,6 +2331,7 @@ export function App() {
       trigger: transitionInfo.trigger,
       resumeTime: resumeTimeRef.current,
       fadeDurationSeconds: transitionInfo.fadeDurationSeconds,
+      fadeCurve: transitionInfo.fadeCurve,
     };
   }, [currentTrack, transitionInfo]);
 
@@ -3105,6 +3120,8 @@ export function App() {
       {/* Per-Transition Mashup Editor Modal */}
       <MashupTransitionModal
         open={editingMixIndex !== null}
+        queueItems={queueState.items}
+        editingMixIndex={editingMixIndex}
         outgoing={
           editingMixIndex !== null ? (queueState.items[editingMixIndex] ?? null) : null
         }
@@ -3113,6 +3130,12 @@ export function App() {
             ? (queueState.items[editingMixIndex + 1] ?? null)
             : null
         }
+        followingTrack={
+          editingMixIndex !== null
+            ? (queueState.items[editingMixIndex + 2] ?? null)
+            : null
+        }
+        onSelectTransitionIndex={(idx) => setEditingMixIndex(idx)}
         defaultFadeDurationSeconds={crossfade.durationSeconds}
         crossfadeCurve={crossfade.curve}
         crossfadeEnabled={crossfade.enabled && !crossfadeSessionPaused}

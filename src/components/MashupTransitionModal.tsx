@@ -22,8 +22,10 @@ import {
 } from '../../shared/audioDevices.js';
 import {
   clampCrossfadeDuration,
+  CROSSFADE_CURVE_LABELS,
   CROSSFADE_DURATION_PRESETS,
   DEFAULT_CROSSFADE_SETTINGS,
+  evaluateCrossfadeGains,
   evaluateOutgoingCrossfadeTrigger,
   MAX_CROSSFADE_SECONDS,
   MIN_CROSSFADE_SECONDS,
@@ -32,12 +34,43 @@ import {
 import type { QueueItem, QueueMixTransition } from '../../shared/types.js';
 import { formatDuration } from '../../shared/url.js';
 import { DualDeckPlayer, type DualDeckTarget } from './DualDeckPlayer.js';
+import { StackedMashupTimeline } from './StackedMashupTimeline.js';
 import { TrackThumbnail } from './TrackThumbnail.js';
+
+const CURVE_OPTIONS: Array<{ id: CrossfadeCurve; shortLabel: string }> = [
+  { id: 'smooth-s-curve', shortLabel: 'Smooth S' },
+  { id: 'equal-power', shortLabel: 'Equal DJ' },
+  { id: 'linear', shortLabel: 'Linear' },
+  { id: 'exponential', shortLabel: 'Fast Cut' },
+];
+
+function buildMixerSlopeSvgPaths(curve: CrossfadeCurve): {
+  outPath: string;
+  inPath: string;
+} {
+  const steps = 16;
+  const outPts: string[] = [];
+  const inPts: string[] = [];
+  for (let i = 0; i <= steps; i += 1) {
+    const t = i / steps;
+    const { outgoing, incoming } = evaluateCrossfadeGains(t, curve);
+    const x = (4 + t * 112).toFixed(1);
+    const yOut = (36 - outgoing * 30).toFixed(1);
+    const yIn = (36 - incoming * 30).toFixed(1);
+    outPts.push(`${i === 0 ? 'M' : 'L'} ${x} ${yOut}`);
+    inPts.push(`${i === 0 ? 'M' : 'L'} ${x} ${yIn}`);
+  }
+  return { outPath: outPts.join(' '), inPath: inPts.join(' ') };
+}
 
 interface MashupTransitionModalProps {
   open: boolean;
+  queueItems?: QueueItem[];
+  editingMixIndex?: number | null;
   outgoing: QueueItem | null;
   incoming: QueueItem | null;
+  followingTrack?: QueueItem | null;
+  onSelectTransitionIndex?: (index: number) => void;
   defaultFadeDurationSeconds: number;
   crossfadeCurve: CrossfadeCurve;
   crossfadeEnabled: boolean;
@@ -312,8 +345,12 @@ function DeckPlatterCard({
 
 export function MashupTransitionModal({
   open,
+  queueItems = [],
+  editingMixIndex = null,
   outgoing,
   incoming,
+  followingTrack = null,
+  onSelectTransitionIndex,
   defaultFadeDurationSeconds,
   crossfadeCurve,
   crossfadeEnabled,
@@ -369,6 +406,8 @@ export function MashupTransitionModal({
 
   const [useCustomDuration, setUseCustomDuration] = useState(false);
   const [fadeSeconds, setFadeSeconds] = useState(defaultFadeDurationSeconds);
+  const [useCustomCurve, setUseCustomCurve] = useState(false);
+  const [fadeCurveOverride, setFadeCurveOverride] = useState<CrossfadeCurve>(crossfadeCurve);
 
   // Inline Headphone Cue Preview State (plays directly inside modal overlay without opening popups)
   const [cuePreviewActive, setCuePreviewActive] = useState(false);
@@ -427,7 +466,19 @@ export function MashupTransitionModal({
     setFadeSeconds(
       hasDur ? clampCrossfadeDuration(existing!.fadeDurationSeconds!) : defaultFadeDurationSeconds
     );
-  }, [open, outgoing, incoming, outgoingMaxSeconds, incomingMaxSeconds, defaultFadeDurationSeconds]);
+
+    const hasCurve = typeof existing?.fadeCurve === 'string';
+    setUseCustomCurve(hasCurve);
+    setFadeCurveOverride(hasCurve ? existing!.fadeCurve! : crossfadeCurve);
+  }, [
+    open,
+    outgoing,
+    incoming,
+    outgoingMaxSeconds,
+    incomingMaxSeconds,
+    defaultFadeDurationSeconds,
+    crossfadeCurve,
+  ]);
 
   const deck1Bars = useMemo(
     () => buildWaveformBars(outgoing ? `${outgoing.videoId}-${outgoing.title}` : 'deck1', 46),
@@ -437,6 +488,10 @@ export function MashupTransitionModal({
     () => buildWaveformBars(incoming ? `${incoming.videoId}-${incoming.title}` : 'deck2', 46),
     [incoming]
   );
+
+  const effectiveFadeCurve: CrossfadeCurve = useCustomCurve
+    ? fadeCurveOverride
+    : crossfadeCurve;
 
   const inlineCueFadeSec = clampCrossfadeDuration(
     cueSpec?.fadeDurationSeconds ?? defaultFadeDurationSeconds
@@ -449,12 +504,12 @@ export function MashupTransitionModal({
     () => ({
       ...DEFAULT_CROSSFADE_SETTINGS,
       enabled: true,
-      curve: crossfadeCurve,
+      curve: cueSpec?.fadeCurve ?? effectiveFadeCurve,
       durationSeconds: inlineCueFadeSec,
       onAutoAdvance: true,
       onManualSkip: true,
     }),
-    [crossfadeCurve, inlineCueFadeSec]
+    [cueSpec?.fadeCurve, effectiveFadeCurve, inlineCueFadeSec]
   );
 
   const inlineDeckTarget: DualDeckTarget | null = useMemo(() => {
@@ -473,6 +528,7 @@ export function MashupTransitionModal({
       trigger: 'auto',
       resumeTime: Math.max(0, cueSpec.nextStartAtSeconds ?? 0),
       fadeDurationSeconds: inlineCueFadeSec,
+      fadeCurve: cueSpec.fadeCurve ?? effectiveFadeCurve,
     };
   }, [
     cuePreviewActive,
@@ -483,7 +539,15 @@ export function MashupTransitionModal({
     cueNonce,
     inlineCueMixOutSec,
     inlineCueFadeSec,
+    effectiveFadeCurve,
   ]);
+
+  const liveCuePlayheadSetSeconds = useMemo(() => {
+    if (!cuePreviewActive) return null;
+    if (cueDeckMode === 'outgoing') return cueTime;
+    const dropOffset = cueSpec?.nextStartAtSeconds ?? 0;
+    return inlineCueMixOutSec + Math.max(0, cueTime - dropOffset);
+  }, [cuePreviewActive, cueDeckMode, cueTime, cueSpec, inlineCueMixOutSec]);
 
   const handleInlineCueTimeUpdate = useCallback(
     (curr: number, dur: number) => {
@@ -537,12 +601,16 @@ export function MashupTransitionModal({
     setNextStartText(formatDuration(clamped));
   };
 
-  const applyEasyMixPreset = (preset: 'end' | 'mid-drop' | 'quick-cut' | 'long-blend') => {
+  const applyEasyMixPreset = (
+    preset: 'end' | 'mid-drop' | 'quick-cut' | 'vocal-swap' | 'long-blend'
+  ) => {
     if (preset === 'end') {
       setUseCustomOutPoint(false);
       setUseCustomInStart(false);
       setUseCustomDuration(false);
       setFadeSeconds(defaultFadeDurationSeconds);
+      setUseCustomCurve(false);
+      setFadeCurveOverride(crossfadeCurve);
       return;
     }
     if (preset === 'mid-drop') {
@@ -550,6 +618,8 @@ export function MashupTransitionModal({
       updateInPoint(Math.min(30, incomingMaxSeconds), true);
       setUseCustomDuration(true);
       setFadeSeconds(5);
+      setUseCustomCurve(true);
+      setFadeCurveOverride('equal-power');
       return;
     }
     if (preset === 'quick-cut') {
@@ -557,6 +627,17 @@ export function MashupTransitionModal({
       updateInPoint(Math.floor(incomingMaxSeconds * 0.25), true);
       setUseCustomDuration(true);
       setFadeSeconds(1.5);
+      setUseCustomCurve(true);
+      setFadeCurveOverride('exponential');
+      return;
+    }
+    if (preset === 'vocal-swap') {
+      updateOutPoint(Math.floor(outgoingMaxSeconds * 0.65), true);
+      updateInPoint(Math.floor(incomingMaxSeconds * 0.35), true);
+      setUseCustomDuration(true);
+      setFadeSeconds(8);
+      setUseCustomCurve(true);
+      setFadeCurveOverride('equal-power');
       return;
     }
     // long-blend
@@ -564,10 +645,17 @@ export function MashupTransitionModal({
     updateInPoint(Math.min(15, incomingMaxSeconds), true);
     setUseCustomDuration(true);
     setFadeSeconds(12);
+    setUseCustomCurve(true);
+    setFadeCurveOverride('smooth-s-curve');
   };
 
   const buildPayload = (): QueueMixTransition | undefined => {
-    if (!useCustomOutPoint && !useCustomInStart && !useCustomDuration) {
+    if (
+      !useCustomOutPoint &&
+      !useCustomInStart &&
+      !useCustomDuration &&
+      !useCustomCurve
+    ) {
       return undefined;
     }
     return {
@@ -577,6 +665,7 @@ export function MashupTransitionModal({
       fadeDurationSeconds: useCustomDuration
         ? clampCrossfadeDuration(fadeSeconds)
         : undefined,
+      fadeCurve: useCustomCurve ? fadeCurveOverride : undefined,
     };
   };
 
@@ -588,6 +677,7 @@ export function MashupTransitionModal({
     ? mixOutSeconds
     : Math.max(2, outgoingMaxSeconds - Math.round(effectiveFadeSec));
   const displayedInSeconds = useCustomInStart ? nextStartSeconds : 0;
+  const mixerSlope = buildMixerSlopeSvgPaths(effectiveFadeCurve);
 
   const canPreviewLive = isOutgoingCurrent && useCustomOutPoint;
 
@@ -596,7 +686,15 @@ export function MashupTransitionModal({
     mixOutAtSeconds: useCustomOutPoint ? mixOutSeconds : displayedOutSeconds,
     nextStartAtSeconds: useCustomInStart ? nextStartSeconds : 0,
     fadeDurationSeconds: effectiveFadeSec,
+    fadeCurve: effectiveFadeCurve,
   });
+
+  const handleSelectTransitionFromTimeline = (targetIndex: number) => {
+    if (editingMixIndex === targetIndex || !onSelectTransitionIndex) return;
+    stopInlineCue();
+    onSave(outgoing.queueItemId, buildPayload());
+    onSelectTransitionIndex(targetIndex);
+  };
 
   const extraLaptopOutputs = audioDevices.filter((d) => !d.canRouteSinkId);
   const selectedCueDeviceLabel =
@@ -625,7 +723,7 @@ export function MashupTransitionModal({
         }
       }}
     >
-      <div className="w-full max-w-4xl rounded-2xl border border-white/15 bg-[#090b12] shadow-[0_28px_90px_rgba(0,0,0,0.9)] overflow-hidden text-zinc-100">
+      <div className="w-full max-w-5xl rounded-2xl border border-white/15 bg-[#090b12] shadow-[0_28px_90px_rgba(0,0,0,0.9)] overflow-hidden text-zinc-100">
         {/* VirtualDJ Top Console Bar */}
         <div className="px-4 sm:px-5 py-3 border-b border-white/10 bg-gradient-to-r from-rose-950/35 via-[#0e111b] to-emerald-950/35 flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5">
@@ -635,14 +733,14 @@ export function MashupTransitionModal({
             <div>
               <div className="flex items-center gap-2">
                 <h2 className="font-display text-sm sm:text-base font-bold text-white tracking-tight">
-                  DJ Mashup Console
+                  DJ Mashup Studio
                 </h2>
                 <span className="rounded bg-white/10 border border-white/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-sky-300">
-                  2-Deck Easy Mix
+                  Pro Timeline + 2-Deck Mix
                 </span>
               </div>
               <p className="text-[11px] text-zinc-400">
-                Pick a 1-click preset or tap waveforms &amp; cue pads to blend Deck 1 into Deck 2
+                Drag stacked tracks to align transitions, shape the crossfade curve, and preview on headphones
               </p>
             </div>
           </div>
@@ -722,6 +820,13 @@ export function MashupTransitionModal({
               </button>
               <button
                 type="button"
+                onClick={() => applyEasyMixPreset('vocal-swap')}
+                className="rounded-lg bg-violet-500/15 hover:bg-violet-500/25 border border-violet-400/35 px-2.5 py-1 text-[11px] font-medium text-violet-200 transition cursor-pointer"
+              >
+                Vocal Swap (8s)
+              </button>
+              <button
+                type="button"
                 onClick={() => applyEasyMixPreset('long-blend')}
                 className="rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/35 px-2.5 py-1 text-[11px] font-medium text-sky-200 transition cursor-pointer"
               >
@@ -729,6 +834,35 @@ export function MashupTransitionModal({
               </button>
             </div>
           </div>
+
+          {/* Pro Stacked Dual-Lane Mashup Timeline (Song 1 Over Song 2 + Queue Flow) */}
+          <StackedMashupTimeline
+            queueItems={queueItems}
+            editingMixIndex={editingMixIndex}
+            outgoing={outgoing}
+            incoming={incoming}
+            followingTrack={followingTrack}
+            deck1Bars={deck1Bars}
+            deck2Bars={deck2Bars}
+            outgoingDuration={outgoingMaxSeconds}
+            incomingDuration={incomingMaxSeconds}
+            mixOutSeconds={displayedOutSeconds}
+            useCustomOutPoint={useCustomOutPoint}
+            nextStartSeconds={displayedInSeconds}
+            useCustomInStart={useCustomInStart}
+            fadeSeconds={effectiveFadeSec}
+            fadeCurve={effectiveFadeCurve}
+            defaultFadeDurationSeconds={defaultFadeDurationSeconds}
+            liveDraftMix={buildPayload()}
+            liveCuePlayheadSetSeconds={liveCuePlayheadSetSeconds}
+            onChangeMixOut={(sec) => updateOutPoint(sec, true)}
+            onChangeNextStart={(sec) => updateInPoint(sec, sec > 0)}
+            onChangeFadeDuration={(dur) => {
+              setUseCustomDuration(true);
+              setFadeSeconds(clampCrossfadeDuration(dur));
+            }}
+            onSelectTransitionIndex={handleSelectTransitionFromTimeline}
+          />
 
           {/* Dual-Deck + Center DJ Crossfader Console */}
           <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_176px_minmax(0,1fr)] gap-3 items-stretch">
@@ -812,20 +946,39 @@ export function MashupTransitionModal({
                   />
                 </div>
 
+                {/* Beat Nudge Trim + Tactile Hot Cue Pads */}
+                <div className="flex items-center justify-between gap-1 text-[10px]">
+                  <span className="text-zinc-500 font-semibold uppercase tracking-wider">
+                    Nudge
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {[-5, -1, 1, 5].map((delta) => (
+                      <button
+                        key={delta}
+                        type="button"
+                        onClick={() => updateOutPoint(displayedOutSeconds + delta, true)}
+                        className="rounded bg-white/[0.06] hover:bg-rose-500/25 border border-white/10 px-1.5 py-0.5 font-mono text-zinc-200 cursor-pointer transition"
+                      >
+                        {delta > 0 ? `+${delta}s` : `${delta}s`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
                 {/* Tactile Hot Cue Pads */}
-                <div className="grid grid-cols-3 gap-1.5">
+                <div className="grid grid-cols-4 gap-1.5">
                   {[
-                    { label: '25%', frac: 0.25 },
-                    { label: '50% Mid', frac: 0.5 },
-                    { label: '75%', frac: 0.75 },
+                    { label: '25%', sec: Math.floor(outgoingMaxSeconds * 0.25) },
+                    { label: '50%', sec: Math.floor(outgoingMaxSeconds * 0.5) },
+                    { label: '75%', sec: Math.floor(outgoingMaxSeconds * 0.75) },
+                    { label: '-15s', sec: Math.max(4, outgoingMaxSeconds - 15) },
                   ].map((pad) => {
-                    const padSec = Math.floor(outgoingMaxSeconds * pad.frac);
-                    const active = useCustomOutPoint && Math.abs(mixOutSeconds - padSec) <= 1;
+                    const active = useCustomOutPoint && Math.abs(mixOutSeconds - pad.sec) <= 1;
                     return (
                       <button
                         key={pad.label}
                         type="button"
-                        onClick={() => updateOutPoint(padSec, true)}
+                        onClick={() => updateOutPoint(pad.sec, true)}
                         className={`rounded-lg border py-1.5 px-1 text-center transition cursor-pointer ${
                           active
                             ? 'bg-rose-500/30 border-rose-400 text-white shadow-[0_0_12px_rgba(244,63,94,0.28)]'
@@ -834,7 +987,7 @@ export function MashupTransitionModal({
                       >
                         <div className="text-[10px] font-bold leading-none">{pad.label}</div>
                         <div className="text-[9px] text-zinc-400 font-mono mt-0.5">
-                          {formatDuration(padSec)}
+                          {formatDuration(pad.sec)}
                         </div>
                       </button>
                     );
@@ -868,36 +1021,36 @@ export function MashupTransitionModal({
                 </div>
               </div>
 
-              {/* Dual Crossfade Slope SVG */}
+              {/* Dual Crossfade Slope SVG (Updates Dynamically with Selected Curve) */}
               <div className="rounded-lg bg-black/60 border border-white/10 p-2">
                 <svg viewBox="0 0 120 42" className="w-full h-10 overflow-visible">
                   <line x1="0" y1="38" x2="120" y2="38" stroke="rgba(255,255,255,0.12)" strokeWidth="1" />
-                  {/* Deck 1 Fade Out Curve */}
                   <path
-                    d="M 4 6 C 45 6, 75 36, 116 36"
+                    d={mixerSlope.outPath}
                     fill="none"
                     stroke="#fb7185"
                     strokeWidth="2.5"
                     strokeLinecap="round"
                   />
-                  {/* Deck 2 Fade In Curve */}
                   <path
-                    d="M 4 36 C 45 36, 75 6, 116 6"
+                    d={mixerSlope.inPath}
                     fill="none"
                     stroke="#34d399"
                     strokeWidth="2.5"
                     strokeLinecap="round"
                   />
-                  <circle cx="60" cy="21" r="3" fill="#38bdf8" />
+                  <circle cx="60" cy="21" r="2.8" fill="#38bdf8" />
                 </svg>
                 <div className="flex items-center justify-between text-[9px] font-semibold uppercase tracking-wider px-0.5 mt-0.5">
                   <span className="text-rose-300">Deck 1</span>
-                  <span className="text-sky-300">X-Fade</span>
+                  <span className="text-sky-300">
+                    {CROSSFADE_CURVE_LABELS[effectiveFadeCurve]}
+                  </span>
                   <span className="text-emerald-300">Deck 2</span>
                 </div>
               </div>
 
-              {/* Physical Fader Control */}
+              {/* Physical Fader Control + Per-Transition Curve Style */}
               <div className="space-y-2">
                 <div className="flex items-center justify-center p-0.5 rounded-lg bg-black/60 border border-white/10 text-[10px]">
                   <button
@@ -964,6 +1117,31 @@ export function MashupTransitionModal({
                         }`}
                       >
                         {preset}s
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Blend Curve Style Selector */}
+                <div className="grid grid-cols-2 gap-1 pt-0.5">
+                  {CURVE_OPTIONS.map((opt) => {
+                    const active = effectiveFadeCurve === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          setUseCustomCurve(true);
+                          setFadeCurveOverride(opt.id);
+                        }}
+                        title={`Use ${CROSSFADE_CURVE_LABELS[opt.id]} blend curve for this mashup`}
+                        className={`rounded-md py-1 px-1 text-[9px] font-semibold border transition cursor-pointer truncate ${
+                          active
+                            ? 'bg-violet-500/30 text-violet-100 border-violet-400/60'
+                            : 'bg-black/45 hover:bg-white/10 border-white/10 text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        {opt.shortLabel}
                       </button>
                     );
                   })}
@@ -1051,21 +1229,47 @@ export function MashupTransitionModal({
                   />
                 </div>
 
+                {/* Drop Nudge Trim + Tactile Hot Cue Pads */}
+                <div className="flex items-center justify-between gap-1 text-[10px]">
+                  <span className="text-zinc-500 font-semibold uppercase tracking-wider">
+                    Drop Nudge
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {[-5, -1, 1, 5].map((delta) => (
+                      <button
+                        key={delta}
+                        type="button"
+                        onClick={() => {
+                          const target = Math.max(0, displayedInSeconds + delta);
+                          updateInPoint(target, target > 0);
+                        }}
+                        className="rounded bg-white/[0.06] hover:bg-emerald-500/25 border border-white/10 px-1.5 py-0.5 font-mono text-zinc-200 cursor-pointer transition"
+                      >
+                        {delta > 0 ? `+${delta}s` : `${delta}s`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
                 {/* Tactile Hot Cue Pads */}
-                <div className="grid grid-cols-4 gap-1.5">
+                <div className="grid grid-cols-5 gap-1">
                   {[
+                    { label: '0:00', sec: 0 },
                     { label: '0:15', sec: 15 },
                     { label: '0:30', sec: 30 },
                     { label: '25%', sec: Math.floor(incomingMaxSeconds * 0.25) },
                     { label: '50%', sec: Math.floor(incomingMaxSeconds * 0.5) },
                   ].map((pad) => {
                     const clampedPad = Math.min(incomingMaxSeconds, pad.sec);
-                    const active = useCustomInStart && Math.abs(nextStartSeconds - clampedPad) <= 1;
+                    const active =
+                      pad.sec === 0
+                        ? !useCustomInStart
+                        : useCustomInStart && Math.abs(nextStartSeconds - clampedPad) <= 1;
                     return (
                       <button
                         key={pad.label}
                         type="button"
-                        onClick={() => updateInPoint(clampedPad, true)}
+                        onClick={() => updateInPoint(clampedPad, pad.sec > 0)}
                         className={`rounded-lg border py-1.5 px-1 text-center transition cursor-pointer ${
                           active
                             ? 'bg-emerald-500/30 border-emerald-400 text-white shadow-[0_0_12px_rgba(16,185,129,0.28)]'
@@ -1086,15 +1290,32 @@ export function MashupTransitionModal({
 
           {/* Live Mix Timeline Summary & Headphone Cue Output Selector */}
           <div className="rounded-xl bg-gradient-to-r from-rose-500/10 via-sky-500/10 to-emerald-500/10 border border-white/10 px-3.5 py-2.5 space-y-2.5 text-xs text-zinc-200">
-            <div>
-              {useCustomOutPoint
-                ? `Deck 1 mixes out at ${formatDuration(mixOutSeconds)}`
-                : `Deck 1 plays until ${effectiveFadeSec}s before end`}{' '}
-              → <strong className="text-sky-300">{effectiveFadeSec}s crossfade</strong> →{' '}
-              Deck 2 (<strong className="text-white">{incoming.title}</strong>) drops at{' '}
-              <strong className="text-emerald-300">
-                {useCustomInStart ? formatDuration(nextStartSeconds) : '0:00'}
-              </strong>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                {useCustomOutPoint
+                  ? `Deck 1 mixes out at ${formatDuration(mixOutSeconds)}`
+                  : `Deck 1 plays until ${effectiveFadeSec}s before end`}{' '}
+                →{' '}
+                <strong className="text-sky-300">
+                  {effectiveFadeSec}s {CROSSFADE_CURVE_LABELS[effectiveFadeCurve]} blend
+                </strong>{' '}
+                → Deck 2 (<strong className="text-white">{incoming.title}</strong>) drops at{' '}
+                <strong className="text-emerald-300">
+                  {useCustomInStart ? formatDuration(nextStartSeconds) : '0:00'}
+                </strong>
+              </div>
+              {useCustomCurve && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUseCustomCurve(false);
+                    setFadeCurveOverride(crossfadeCurve);
+                  }}
+                  className="text-[10px] text-zinc-400 hover:text-white underline cursor-pointer"
+                >
+                  Use Global Curve ({CROSSFADE_CURVE_LABELS[crossfadeCurve]})
+                </button>
+              )}
             </div>
 
             <div className="pt-2 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">

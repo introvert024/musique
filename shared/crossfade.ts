@@ -13,6 +13,7 @@ export interface MixTransitionSpec {
   mixOutAtSeconds?: number;
   nextStartAtSeconds?: number;
   fadeDurationSeconds?: number;
+  fadeCurve?: CrossfadeCurve;
 }
 
 export interface CrossfadeSettings {
@@ -113,14 +114,15 @@ export function isMatchingMixTransition(
   return (
     typeof mix.mixOutAtSeconds === 'number' ||
     typeof mix.nextStartAtSeconds === 'number' ||
-    typeof mix.fadeDurationSeconds === 'number'
+    typeof mix.fadeDurationSeconds === 'number' ||
+    typeof mix.fadeCurve === 'string'
   );
 }
 
 /**
  * Resolves whether the currently playing outgoing track should initiate
  * auto-crossfade into the next track, supporting custom mid-song mashup mix-out points,
- * custom incoming start offsets, and per-transition crossfade durations.
+ * custom incoming start offsets, per-transition crossfade durations, and blend curves.
  */
 export function evaluateOutgoingCrossfadeTrigger(params: {
   currentTime: number;
@@ -133,6 +135,7 @@ export function evaluateOutgoingCrossfadeTrigger(params: {
   shouldTrigger: boolean;
   fadeDurationSeconds: number;
   nextStartAtSeconds: number;
+  fadeCurve: CrossfadeCurve;
 } {
   const { currentTime, duration, settings, sessionPaused, mix, nextQueueItemId } = params;
   const activeMix = isMatchingMixTransition(mix, nextQueueItemId) ? mix! : null;
@@ -142,6 +145,7 @@ export function evaluateOutgoingCrossfadeTrigger(params: {
       ? activeMix.fadeDurationSeconds
       : settings.durationSeconds
   );
+  const fadeCurve: CrossfadeCurve = activeMix?.fadeCurve ?? settings.curve;
   const nextStartAtSeconds =
     typeof activeMix?.nextStartAtSeconds === 'number' &&
     Number.isFinite(activeMix.nextStartAtSeconds) &&
@@ -150,7 +154,7 @@ export function evaluateOutgoingCrossfadeTrigger(params: {
       : 0;
 
   if (!settings.enabled || sessionPaused || !settings.onAutoAdvance || fadeDurationSeconds <= 0) {
-    return { shouldTrigger: false, fadeDurationSeconds, nextStartAtSeconds };
+    return { shouldTrigger: false, fadeDurationSeconds, nextStartAtSeconds, fadeCurve };
   }
 
   // Mid-song mashup trigger: crossfade starts directly at mixOutAtSeconds
@@ -167,12 +171,13 @@ export function evaluateOutgoingCrossfadeTrigger(params: {
       shouldTrigger: currentTime >= safeOutPoint,
       fadeDurationSeconds,
       nextStartAtSeconds,
+      fadeCurve,
     };
   }
 
   // Standard end-of-track crossfade trigger
   if (duration <= fadeDurationSeconds + 2 || currentTime < 1) {
-    return { shouldTrigger: false, fadeDurationSeconds, nextStartAtSeconds };
+    return { shouldTrigger: false, fadeDurationSeconds, nextStartAtSeconds, fadeCurve };
   }
 
   const remaining = duration - currentTime;
@@ -180,5 +185,6 @@ export function evaluateOutgoingCrossfadeTrigger(params: {
     shouldTrigger: remaining <= fadeDurationSeconds,
     fadeDurationSeconds,
     nextStartAtSeconds,
+    fadeCurve,
   };
 }
