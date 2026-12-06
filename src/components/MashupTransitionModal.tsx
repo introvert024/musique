@@ -235,21 +235,21 @@ function DeckPlatterCard({
 
       {/* Deck Badge + LCD Time */}
       <div className="min-w-0 flex-1">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-2 min-w-0">
           <span
-            className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+            className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider whitespace-nowrap ${
               isDeck1
                 ? 'bg-rose-500/20 text-rose-300 border border-rose-500/35'
                 : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/35'
             }`}
           >
-            <Disc3 className="w-2.5 h-2.5" />
+            <Disc3 className="w-2.5 h-2.5 shrink-0" />
             <span>
               Deck {deckNumber} • {roleLabel}
             </span>
           </span>
           <span
-            className={`font-mono text-xs font-bold tabular-nums px-1.5 py-0.5 rounded bg-black/75 border ${
+            className={`font-mono text-xs font-bold tabular-nums px-1.5 py-0.5 rounded bg-black/75 border whitespace-nowrap shrink-0 ${
               isDeck1
                 ? 'text-rose-300 border-rose-500/30'
                 : 'text-emerald-300 border-emerald-500/30'
@@ -429,7 +429,7 @@ export function MashupTransitionModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-3xl rounded-2xl border border-white/15 bg-[#090b12] shadow-[0_28px_90px_rgba(0,0,0,0.9)] overflow-hidden text-zinc-100">
+      <div className="w-full max-w-4xl rounded-2xl border border-white/15 bg-[#090b12] shadow-[0_28px_90px_rgba(0,0,0,0.9)] overflow-hidden text-zinc-100">
         {/* VirtualDJ Top Console Bar */}
         <div className="px-4 sm:px-5 py-3 border-b border-white/10 bg-gradient-to-r from-rose-950/35 via-[#0e111b] to-emerald-950/35 flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5">
@@ -532,9 +532,9 @@ export function MashupTransitionModal({
           </div>
 
           {/* Dual-Deck + Center DJ Crossfader Console */}
-          <div className="grid grid-cols-1 md:grid-cols-[1fr_190px_1fr] gap-3 items-stretch">
+          <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_176px_minmax(0,1fr)] gap-3 items-stretch">
             {/* DECK 1 (OUTGOING / ROSE) */}
-            <div className="rounded-xl border border-rose-500/25 bg-gradient-to-b from-rose-950/20 to-[#0c0e17] p-3.5 flex flex-col gap-3">
+            <div className="min-w-0 rounded-xl border border-rose-500/25 bg-gradient-to-b from-rose-950/20 to-[#0c0e17] p-3.5 flex flex-col gap-3">
               <DeckPlatterCard
                 deckNumber={1}
                 roleLabel="Mix Out"
@@ -545,15 +545,15 @@ export function MashupTransitionModal({
               />
 
               {/* Mode Switch */}
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+              <div className="flex items-center justify-between gap-2 min-w-0">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 whitespace-nowrap">
                   Exit Timing
                 </span>
-                <div className="flex items-center p-0.5 rounded-lg bg-black/60 border border-white/10 text-[11px]">
+                <div className="flex items-center p-0.5 rounded-lg bg-black/60 border border-white/10 text-[11px] shrink-0">
                   <button
                     type="button"
                     onClick={() => setUseCustomOutPoint(false)}
-                    className={`px-2 py-0.5 rounded-md transition cursor-pointer ${
+                    className={`px-2 py-0.5 rounded-md transition cursor-pointer whitespace-nowrap ${
                       !useCustomOutPoint ? 'bg-white/15 text-white font-medium' : 'text-zinc-400'
                     }`}
                   >
@@ -562,11 +562,11 @@ export function MashupTransitionModal({
                   <button
                     type="button"
                     onClick={() => setUseCustomOutPoint(true)}
-                    className={`px-2 py-0.5 rounded-md transition cursor-pointer ${
+                    className={`px-2 py-0.5 rounded-md transition cursor-pointer whitespace-nowrap ${
                       useCustomOutPoint ? 'bg-rose-500 text-white font-medium' : 'text-zinc-400'
                     }`}
                   >
-                    Mid-song cue
+                    Mid-song
                   </button>
                 </div>
               </div>
@@ -585,7 +585,7 @@ export function MashupTransitionModal({
 
               {/* Deck 1 Slider + Clock + Hot Cue Pads */}
               <div className="space-y-2">
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 min-w-0">
                   <input
                     type="range"
                     min={2}
@@ -594,7 +594,7 @@ export function MashupTransitionModal({
                     value={displayedOutSeconds}
                     onChange={(e) => updateOutPoint(Number(e.target.value), true)}
                     aria-label="Track A mix out timestamp seconds"
-                    className="flex-1 h-1.5 rounded-full accent-rose-500 bg-white/15 cursor-pointer"
+                    className="flex-1 min-w-0 h-1.5 rounded-full accent-rose-500 bg-white/15 cursor-pointer"
                   />
                   <input
                     type="text"
@@ -609,7 +609,7 @@ export function MashupTransitionModal({
                     }}
                     onBlur={() => setMixOutText(formatDuration(mixOutSeconds))}
                     aria-label="Track A mix out MM:SS"
-                    className="w-14 rounded-lg bg-black/75 border border-rose-500/35 px-1.5 py-1 text-xs text-center font-mono text-rose-200 focus:outline-none focus:border-rose-400"
+                    className="w-14 shrink-0 rounded-lg bg-black/75 border border-rose-500/35 px-1.5 py-1 text-xs text-center font-mono text-rose-200 focus:outline-none focus:border-rose-400"
                   />
                 </div>
 
@@ -773,7 +773,7 @@ export function MashupTransitionModal({
             </div>
 
             {/* DECK 2 (INCOMING / EMERALD) */}
-            <div className="rounded-xl border border-emerald-500/25 bg-gradient-to-b from-emerald-950/20 to-[#0c0e17] p-3.5 flex flex-col gap-3">
+            <div className="min-w-0 rounded-xl border border-emerald-500/25 bg-gradient-to-b from-emerald-950/20 to-[#0c0e17] p-3.5 flex flex-col gap-3">
               <DeckPlatterCard
                 deckNumber={2}
                 roleLabel="Drop In"
@@ -784,15 +784,15 @@ export function MashupTransitionModal({
               />
 
               {/* Mode Switch */}
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+              <div className="flex items-center justify-between gap-2 min-w-0">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 whitespace-nowrap">
                   Entry Cue
                 </span>
-                <div className="flex items-center p-0.5 rounded-lg bg-black/60 border border-white/10 text-[11px]">
+                <div className="flex items-center p-0.5 rounded-lg bg-black/60 border border-white/10 text-[11px] shrink-0">
                   <button
                     type="button"
                     onClick={() => setUseCustomInStart(false)}
-                    className={`px-2 py-0.5 rounded-md transition cursor-pointer ${
+                    className={`px-2 py-0.5 rounded-md transition cursor-pointer whitespace-nowrap ${
                       !useCustomInStart ? 'bg-white/15 text-white font-medium' : 'text-zinc-400'
                     }`}
                   >
@@ -801,7 +801,7 @@ export function MashupTransitionModal({
                   <button
                     type="button"
                     onClick={() => setUseCustomInStart(true)}
-                    className={`px-2 py-0.5 rounded-md transition cursor-pointer ${
+                    className={`px-2 py-0.5 rounded-md transition cursor-pointer whitespace-nowrap ${
                       useCustomInStart ? 'bg-emerald-500 text-white font-medium' : 'text-zinc-400'
                     }`}
                   >
@@ -824,7 +824,7 @@ export function MashupTransitionModal({
 
               {/* Deck 2 Slider + Clock + Hot Cue Pads */}
               <div className="space-y-2">
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 min-w-0">
                   <input
                     type="range"
                     min={0}
@@ -833,7 +833,7 @@ export function MashupTransitionModal({
                     value={displayedInSeconds}
                     onChange={(e) => updateInPoint(Number(e.target.value), true)}
                     aria-label="Track B start timestamp seconds"
-                    className="flex-1 h-1.5 rounded-full accent-emerald-500 bg-white/15 cursor-pointer"
+                    className="flex-1 min-w-0 h-1.5 rounded-full accent-emerald-500 bg-white/15 cursor-pointer"
                   />
                   <input
                     type="text"
@@ -848,7 +848,7 @@ export function MashupTransitionModal({
                     }}
                     onBlur={() => setNextStartText(formatDuration(nextStartSeconds))}
                     aria-label="Track B start MM:SS"
-                    className="w-14 rounded-lg bg-black/75 border border-emerald-500/35 px-1.5 py-1 text-xs text-center font-mono text-emerald-200 focus:outline-none focus:border-emerald-400"
+                    className="w-14 shrink-0 rounded-lg bg-black/75 border border-emerald-500/35 px-1.5 py-1 text-xs text-center font-mono text-emerald-200 focus:outline-none focus:border-emerald-400"
                   />
                 </div>
 
