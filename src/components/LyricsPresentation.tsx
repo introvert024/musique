@@ -1,7 +1,16 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { Disc3, Film, Image as ImageIcon, Loader2, Sparkles, Subtitles } from 'lucide-react';
+import {
+  Disc3,
+  Film,
+  Image as ImageIcon,
+  Loader2,
+  Music2,
+  Sparkles,
+  Subtitles,
+} from 'lucide-react';
 import { findActiveLyricIndex } from '../../shared/lyrics.js';
 import type { LyricsResponse, MediaViewMode, Track } from '../../shared/types.js';
+import { formatDuration } from '../../shared/url.js';
 
 interface LyricsStageViewProps {
   track: Track;
@@ -14,6 +23,44 @@ interface LyricsStageViewProps {
   pure?: boolean;
   onSeek?: (seconds: number) => void;
   onSwitchMediaView?: (mode: MediaViewMode) => void;
+}
+
+function LiveEqualizerBars({
+  playing,
+  size = 'sm',
+}: {
+  playing: boolean;
+  size?: 'sm' | 'md';
+}) {
+  const heightClass = size === 'md' ? 'h-4' : 'h-3';
+  const barWidth = size === 'md' ? 'w-[3px]' : 'w-[2px]';
+  return (
+    <span
+      className={`inline-flex items-end gap-[2px] ${heightClass}`}
+      aria-hidden="true"
+    >
+      <span
+        className={`${barWidth} h-full rounded-full bg-rose-400 origin-bottom ${
+          playing ? 'eq-bar-1' : 'scale-y-[0.3] opacity-55'
+        }`}
+      />
+      <span
+        className={`${barWidth} h-full rounded-full bg-amber-300 origin-bottom ${
+          playing ? 'eq-bar-2' : 'scale-y-[0.45] opacity-55'
+        }`}
+      />
+      <span
+        className={`${barWidth} h-full rounded-full bg-rose-300 origin-bottom ${
+          playing ? 'eq-bar-3' : 'scale-y-[0.25] opacity-55'
+        }`}
+      />
+      <span
+        className={`${barWidth} h-full rounded-full bg-sky-300 origin-bottom ${
+          playing ? 'eq-bar-4' : 'scale-y-[0.4] opacity-55'
+        }`}
+      />
+    </span>
+  );
 }
 
 export function LyricsStageView({
@@ -48,70 +95,110 @@ export function LyricsStageView({
   }, [activeIdx]);
 
   const bgArt = track.artworkUrl || track.thumbnailUrl;
+  const progressPct =
+    effectiveDuration > 0
+      ? Math.max(0, Math.min(100, (currentTime / effectiveDuration) * 100))
+      : 0;
 
   return (
-    <div className="relative w-full h-full overflow-hidden bg-[#090910] flex flex-col select-none">
-      {/* Blurred Spotlight Cover Backdrop */}
+    <div className="@container relative w-full h-full overflow-hidden bg-[#080810] flex flex-col select-none">
+      {/* Ambient Layered Dynamic Cover Backdrop */}
       <img
         src={bgArt}
         alt=""
         aria-hidden="true"
-        className="absolute inset-0 w-full h-full object-cover scale-125 blur-3xl opacity-35 saturate-150 transition-all duration-1000"
+        className="absolute inset-0 w-full h-full object-cover scale-125 blur-3xl opacity-40 saturate-150 transition-all duration-1000"
       />
-      <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(244,63,94,0.16)_0%,rgba(7,7,12,0.82)_68%,rgba(5,5,8,0.95)_100%)]" />
+      <div className="absolute -top-24 -left-24 w-80 h-80 rounded-full bg-rose-500/20 blur-3xl pointer-events-none" />
+      <div className="absolute -bottom-24 -right-24 w-96 h-96 rounded-full bg-amber-500/15 blur-3xl pointer-events-none" />
+      <div className="absolute inset-0 bg-[radial-gradient(circle_at_30%_35%,rgba(244,63,94,0.16)_0%,rgba(9,10,18,0.80)_58%,rgba(5,5,9,0.94)_100%)]" />
 
-      {/* Subtle Track Badge Header (hidden in tiny popout or distraction-free pure display) */}
-      {!compact && !pure && (
-        <div className="relative z-10 px-5 pt-4 pb-2 flex items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-2.5 min-w-0 rounded-full bg-black/45 border border-white/10 pl-1.5 pr-3.5 py-1 backdrop-blur-md">
-            <img
-              src={track.thumbnailUrl}
-              alt=""
-              className="w-6 h-6 rounded-full object-cover shrink-0"
-            />
-            <div className="min-w-0 flex items-center gap-1.5 text-xs">
-              <span className="font-semibold text-white truncate max-w-[180px]">
-                {track.title}
-              </span>
-              <span className="text-zinc-500">•</span>
-              <span className="text-zinc-300 truncate max-w-[140px]">
-                {track.artist}
-              </span>
+      {/* Top Showcase Track Header (shown on compact-width Split Stage; hidden inside tiny PiP popout or when wide side-panel shows) */}
+      {!compact && (
+        <div
+          className={`relative z-10 px-4 sm:px-5 pt-3.5 pb-1.5 shrink-0 ${
+            lines.length > 0 && !loading ? '@2xl:hidden' : ''
+          }`}
+        >
+          <div className="rounded-2xl border border-white/12 bg-black/45 backdrop-blur-xl px-3.5 py-2.5 shadow-[0_10px_35px_rgba(0,0,0,0.45)] flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="relative w-10 h-10 rounded-xl overflow-hidden bg-zinc-900 ring-1 ring-white/20 shadow-lg shrink-0">
+                <img
+                  src={bgArt}
+                  alt=""
+                  className="w-full h-full object-cover"
+                />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="font-display text-xs sm:text-sm font-bold text-white truncate">
+                    {track.title}
+                  </span>
+                  <LiveEqualizerBars playing={isPlaying} />
+                </div>
+                <div className="flex items-center gap-2 text-[11px] text-zinc-300/85 truncate mt-0.5">
+                  <span className="truncate">{track.artist}</span>
+                  {effectiveDuration > 0 && (
+                    <>
+                      <span className="text-zinc-600">•</span>
+                      <span className="font-mono text-[10px] text-zinc-400 tabular-nums shrink-0">
+                        {formatDuration(currentTime)} / {formatDuration(effectiveDuration)}
+                      </span>
+                    </>
+                  )}
+                </div>
+              </div>
             </div>
-          </div>
 
-          {lines.length > 0 && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-white/[0.06] border border-white/10 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-rose-200 backdrop-blur-md shrink-0">
-              <Sparkles className="w-3 h-3 text-rose-400" />
-              <span>{synced ? 'Synced Lyrics' : 'YouTube Lyrics'}</span>
-            </span>
-          )}
+            {lines.length > 0 && (
+              <div className="flex items-center gap-1.5 shrink-0">
+                {synced && activeIdx >= 0 && (
+                  <span className="hidden sm:inline-flex rounded-full bg-white/[0.06] border border-white/10 px-2 py-0.5 text-[10px] font-mono text-zinc-300 tabular-nums">
+                    {activeIdx + 1}/{lines.length}
+                  </span>
+                )}
+                <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/18 border border-rose-400/35 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-rose-200 backdrop-blur-md">
+                  <Sparkles className="w-3 h-3 text-rose-400" />
+                  <span>{synced ? 'Synced' : 'Lyrics'}</span>
+                </span>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
-      {/* Front & Center Kinetic Lyric Presentation Canvas */}
-      <div className="relative z-10 flex-1 min-h-0 overflow-y-auto px-6 sm:px-10 py-8 flex flex-col items-center">
-        {loading ? (
-          <div className="my-auto flex flex-col items-center gap-3 text-center">
-            <Loader2 className="w-7 h-7 animate-spin text-rose-400" />
-            <p className="font-display text-sm sm:text-base font-medium text-zinc-200">
-              Fetching captions &amp; lyrics from YouTube...
+      {/* Main Presentation Body */}
+      {loading ? (
+        <div className="relative z-10 flex-1 flex flex-col items-center justify-center p-6 text-center gap-3">
+          <div className="w-14 h-14 rounded-2xl border border-rose-400/30 bg-rose-500/15 backdrop-blur-md flex items-center justify-center shadow-lg">
+            <Loader2 className="w-6 h-6 animate-spin text-rose-300" />
+          </div>
+          <div>
+            <p className="font-display text-sm sm:text-base font-semibold text-white">
+              Syncing Lyrics &amp; Captions
+            </p>
+            <p className="text-xs text-zinc-400 mt-0.5">
+              Loading time-aligned lines from YouTube...
             </p>
           </div>
-        ) : lines.length === 0 ? (
-          <div className="my-auto flex flex-col items-center text-center max-w-md space-y-4">
-            <img
-              src={bgArt}
-              alt={track.title}
-              className={`w-28 h-28 rounded-2xl object-cover shadow-2xl ring-1 ring-white/15 transition-transform duration-500 ${
-                isPlaying ? 'scale-100' : 'scale-95'
-              }`}
-            />
+        </div>
+      ) : lines.length === 0 ? (
+        <div className="relative z-10 flex-1 flex flex-col items-center justify-center p-6 text-center">
+          <div className="max-w-md w-full rounded-3xl border border-white/12 bg-black/45 backdrop-blur-xl p-6 shadow-2xl space-y-4">
+            <div className="relative mx-auto w-28 h-28 rounded-2xl overflow-hidden shadow-2xl ring-1 ring-white/20">
+              <img
+                src={bgArt}
+                alt={track.title}
+                className={`w-full h-full object-cover transition-transform duration-700 ${
+                  isPlaying ? 'scale-105' : 'scale-100'
+                }`}
+              />
+            </div>
             <div>
               <h3 className="font-display text-lg font-bold text-white line-clamp-1">
                 {track.title}
               </h3>
-              <p className="text-xs text-zinc-400 mt-1 flex items-center justify-center gap-1.5">
+              <p className="text-xs text-zinc-300 mt-1 flex items-center justify-center gap-1.5">
                 <Disc3
                   className={`w-3.5 h-3.5 text-rose-400 ${isPlaying ? 'animate-spin' : ''}`}
                   style={{ animationDuration: '6s' }}
@@ -119,15 +206,15 @@ export function LyricsStageView({
                 <span>{track.artist}</span>
               </p>
             </div>
-            <div className="rounded-xl bg-black/50 border border-white/10 px-4 py-3 text-xs text-zinc-300 backdrop-blur-md">
-              No captions or lyrics were found on YouTube for this track.
+            <div className="rounded-xl bg-white/[0.04] border border-white/10 px-4 py-2.5 text-xs text-zinc-300">
+              No synchronized lyrics or YouTube captions were found for this track.
             </div>
             {onSwitchMediaView && !pure && !compact && (
-              <div className="flex items-center gap-2">
+              <div className="flex items-center justify-center gap-2 pt-1">
                 <button
                   type="button"
                   onClick={() => onSwitchMediaView('picture')}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 hover:bg-white/15 px-3 py-1.5 text-xs font-medium text-zinc-100 transition cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 px-3.5 py-2 text-xs font-medium text-zinc-100 transition cursor-pointer"
                 >
                   <ImageIcon className="w-3.5 h-3.5" />
                   <span>Picture</span>
@@ -135,7 +222,7 @@ export function LyricsStageView({
                 <button
                   type="button"
                   onClick={() => onSwitchMediaView('video')}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-rose-500 hover:bg-rose-400 px-3 py-1.5 text-xs font-semibold text-white transition cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-rose-500 hover:bg-rose-400 px-3.5 py-2 text-xs font-semibold text-white shadow-lg transition cursor-pointer"
                 >
                   <Film className="w-3.5 h-3.5" />
                   <span>Video</span>
@@ -143,57 +230,169 @@ export function LyricsStageView({
               </div>
             )}
           </div>
-        ) : (
-          <div className="w-full max-w-3xl my-auto py-[16vh] space-y-5 sm:space-y-6 text-center">
-            {lines.map((line, idx) => {
-              const isActive = idx === activeIdx;
-              const isPast = idx < activeIdx;
-              const canClickSeek = Boolean(onSeek && synced && line.startMs !== null);
-              const textSizeClass = compact
-                ? isActive
-                  ? 'text-base sm:text-lg font-bold'
-                  : 'text-xs sm:text-sm font-medium'
-                : pure
+        </div>
+      ) : (
+        <div
+          className={`relative z-10 flex-1 min-h-0 grid grid-cols-1 ${
+            !compact
+              ? '@2xl:grid-cols-[260px_minmax(0,1fr)] @4xl:grid-cols-[320px_minmax(0,1fr)]'
+              : ''
+          }`}
+        >
+          {/* Wide-Stage / Dedicated Display Apple-Music-Style Left Showcase Column */}
+          {!compact && (
+            <aside className="hidden @2xl:flex flex-col justify-center items-center px-6 py-6 border-r border-white/[0.08] bg-black/20 backdrop-blur-sm">
+              <div className="w-full max-w-[260px] space-y-4 text-center">
+                {/* Floating Album Artwork Showcase */}
+                <div className="relative mx-auto w-44 h-44 @4xl:w-56 @4xl:h-56">
+                  <div
+                    className={`absolute -inset-2 rounded-3xl bg-gradient-to-br from-rose-500/35 via-amber-500/20 to-sky-500/25 blur-xl transition-opacity duration-700 ${
+                      isPlaying ? 'opacity-90' : 'opacity-40'
+                    }`}
+                  />
+                  <div className="relative w-full h-full rounded-2xl overflow-hidden ring-1 ring-white/25 shadow-[0_24px_60px_rgba(0,0,0,0.85)] bg-zinc-900">
+                    <img
+                      src={bgArt}
+                      alt={track.title}
+                      className={`w-full h-full object-cover transition-transform duration-700 ${
+                        isPlaying ? 'scale-[1.03]' : 'scale-100'
+                      }`}
+                    />
+                  </div>
+                </div>
+
+                {/* Metadata Card */}
+                <div className="space-y-1">
+                  <div className="inline-flex items-center gap-1.5 rounded-full bg-rose-500/18 border border-rose-400/30 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-rose-200 mb-1">
+                    <LiveEqualizerBars playing={isPlaying} />
+                    <span>{synced ? 'Synced Lyrics' : 'Lyrics Stage'}</span>
+                  </div>
+                  <h3 className="font-display text-base @4xl:text-lg font-bold text-white leading-snug line-clamp-2">
+                    {track.title}
+                  </h3>
+                  <p className="text-xs text-zinc-300/90 truncate">{track.artist}</p>
+                </div>
+
+                {/* Elegant Playback Progress Strip */}
+                {effectiveDuration > 0 && (
+                  <div className="space-y-1.5 pt-1">
+                    <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-rose-400 via-amber-300 to-rose-500 transition-[width] duration-300"
+                        style={{ width: `${progressPct}%` }}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between text-[10px] font-mono text-zinc-400 tabular-nums">
+                      <span>{formatDuration(currentTime)}</span>
+                      {synced && activeIdx >= 0 && (
+                        <span>
+                          Line {activeIdx + 1} / {lines.length}
+                        </span>
+                      )}
+                      <span>{formatDuration(effectiveDuration)}</span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </aside>
+          )}
+
+          {/* Smoothly Fade-Masked Kinetic Lyric Flow */}
+          <div className="relative min-w-0 h-full overflow-y-auto [mask-image:linear-gradient(to_bottom,transparent_0%,black_12%,black_86%,transparent_100%)] px-4 sm:px-8">
+            <div
+              className={`w-full max-w-3xl mx-auto flex flex-col items-center ${
+                compact ? 'py-6 space-y-2.5' : 'py-[14vh] space-y-3 sm:space-y-4'
+              }`}
+            >
+              {lines.map((line, idx) => {
+                const isActive = idx === activeIdx;
+                const isNear = Math.abs(idx - activeIdx) === 1;
+                const isPast = idx < activeIdx;
+                const canClickSeek = Boolean(onSeek && synced && line.startMs !== null);
+                const timestampText =
+                  synced && line.startMs !== null
+                    ? formatDuration(Math.floor(line.startMs / 1000))
+                    : null;
+
+                const textSizeClass = compact
                   ? isActive
-                    ? 'text-3xl sm:text-5xl lg:text-6xl font-bold'
-                    : 'text-xl sm:text-3xl font-semibold'
-                  : isActive
-                    ? 'text-2xl sm:text-3xl lg:text-4xl font-bold'
-                    : 'text-base sm:text-xl font-semibold';
+                    ? 'text-base sm:text-lg font-bold'
+                    : 'text-xs font-medium'
+                  : pure
+                    ? isActive
+                      ? 'text-2xl sm:text-4xl lg:text-5xl font-bold'
+                      : isNear
+                        ? 'text-lg sm:text-2xl font-semibold'
+                        : 'text-base sm:text-xl font-medium'
+                    : isActive
+                      ? 'text-xl sm:text-2xl lg:text-3xl font-bold'
+                      : isNear
+                        ? 'text-base sm:text-lg font-semibold'
+                        : 'text-sm sm:text-base font-medium';
 
-              const colorClass = isActive
-                ? 'text-white scale-[1.03] drop-shadow-[0_4px_24px_rgba(255,255,255,0.28)] opacity-100'
-                : isPast
-                  ? 'text-zinc-500/70 opacity-60 hover:opacity-90'
-                  : 'text-zinc-300/75 opacity-80 hover:opacity-100';
+                const cardFrameClass = isActive
+                  ? compact
+                    ? 'rounded-xl bg-white/[0.10] border border-white/20 px-3 py-2 shadow-[0_8px_28px_rgba(244,63,94,0.22)] backdrop-blur-md'
+                    : 'rounded-2xl bg-gradient-to-r from-rose-500/18 via-white/[0.11] to-amber-500/16 border border-white/20 px-5 sm:px-7 py-3.5 sm:py-4 shadow-[0_14px_45px_rgba(244,63,94,0.24)] backdrop-blur-md scale-[1.02]'
+                  : canClickSeek
+                    ? 'rounded-xl px-4 py-1.5 border border-transparent hover:bg-white/[0.06] hover:border-white/10'
+                    : 'rounded-xl px-4 py-1.5';
 
-              if (canClickSeek) {
+                const textToneClass = isActive
+                  ? 'text-white drop-shadow-[0_2px_18px_rgba(255,255,255,0.28)]'
+                  : isNear
+                    ? 'text-zinc-200/85'
+                    : isPast
+                      ? 'text-zinc-500/75'
+                      : 'text-zinc-300/65';
+
+                const content = (
+                  <div className="flex flex-col items-center gap-1.5 w-full">
+                    {isActive && !compact && (
+                      <div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-widest text-rose-300">
+                        <Music2 className="w-3 h-3" />
+                        <span>{timestampText ? `Now • ${timestampText}` : 'Active Line'}</span>
+                      </div>
+                    )}
+                    <div
+                      dir="auto"
+                      style={{ unicodeBidi: 'plaintext' }}
+                      className={`w-full text-center font-display tracking-tight leading-snug ${textSizeClass} ${textToneClass}`}
+                    >
+                      {line.text}
+                    </div>
+                  </div>
+                );
+
+                if (canClickSeek) {
+                  return (
+                    <button
+                      key={`${idx}-${line.text.slice(0, 12)}`}
+                      ref={isActive ? (el) => { activeLineRef.current = el; } : undefined}
+                      type="button"
+                      title={timestampText ? `Jump to ${timestampText}` : undefined}
+                      onClick={() => onSeek?.((line.startMs ?? 0) / 1000)}
+                      className={`group w-full transition-all duration-300 cursor-pointer ${cardFrameClass}`}
+                    >
+                      {content}
+                    </button>
+                  );
+                }
+
                 return (
-                  <button
+                  <div
                     key={`${idx}-${line.text.slice(0, 12)}`}
                     ref={isActive ? (el) => { activeLineRef.current = el; } : undefined}
-                    type="button"
-                    onClick={() => onSeek?.((line.startMs ?? 0) / 1000)}
-                    className={`block w-full text-center font-display tracking-tight leading-snug transition-all duration-300 cursor-pointer ${textSizeClass} ${colorClass}`}
+                    className={`w-full transition-all duration-300 ${cardFrameClass}`}
                   >
-                    {line.text}
-                  </button>
+                    {content}
+                  </div>
                 );
-              }
-
-              return (
-                <div
-                  key={`${idx}-${line.text.slice(0, 12)}`}
-                  ref={isActive ? (el) => { activeLineRef.current = el; } : undefined}
-                  className={`font-display tracking-tight leading-snug transition-all duration-300 ${textSizeClass} ${colorClass}`}
-                >
-                  {line.text}
-                </div>
-              );
-            })}
+              })}
+            </div>
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -238,11 +437,13 @@ export function LyricsCaptionOverlay({
       }`}
     >
       <div
-        className={`max-w-2xl text-center rounded-2xl bg-black/75 border border-white/12 shadow-[0_12px_36px_rgba(0,0,0,0.65)] backdrop-blur-md transition-all duration-200 ${
-          compact ? 'px-3 py-1.5' : pure ? 'px-6 py-3' : 'px-5 py-2.5'
+        className={`max-w-2xl text-center rounded-2xl bg-[#0a0b12]/80 border border-white/15 shadow-[0_14px_40px_rgba(0,0,0,0.75)] backdrop-blur-xl transition-all duration-200 ${
+          compact ? 'px-3 py-1.5' : pure ? 'px-6 py-3.5' : 'px-5 py-2.5'
         }`}
       >
         <div
+          dir="auto"
+          style={{ unicodeBidi: 'plaintext' }}
           className={`font-display font-bold tracking-tight text-white leading-snug flex items-center justify-center gap-2 ${
             compact
               ? 'text-xs'
@@ -258,7 +459,9 @@ export function LyricsCaptionOverlay({
         </div>
         {nextLine?.text && lyrics?.synced && (
           <p
-            className={`font-display text-zinc-400 mt-0.5 truncate ${
+            dir="auto"
+            style={{ unicodeBidi: 'plaintext' }}
+            className={`font-display text-zinc-400 mt-1 truncate ${
               pure ? 'text-sm sm:text-base' : 'text-[11px] sm:text-xs'
             }`}
           >
