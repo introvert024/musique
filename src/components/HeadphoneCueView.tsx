@@ -43,7 +43,11 @@ export function HeadphoneCueView() {
   const {
     routableBrowserDevices,
     cueDeviceId,
+    cueVolume,
+    cueMuted,
     setCueDeviceId,
+    setCueVolume,
+    setCueMuted,
     scanning,
     capabilities,
     scanDevices,
@@ -67,7 +71,8 @@ export function HeadphoneCueView() {
   const [isCrossfading, setIsCrossfading] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
-  const [volume, setVolume] = useState(85);
+  const [volume, setVolume] = useState<number>(() => payload?.cueVolume ?? cueVolume);
+  const [muted, setMuted] = useState<boolean>(() => payload?.cueMuted ?? cueMuted);
   const [appliedToast, setAppliedToast] = useState(false);
 
   const autoCrossfadeFiredKeyRef = useRef<string | null>(null);
@@ -76,11 +81,22 @@ export function HeadphoneCueView() {
     document.title = 'Musique — Headphone Cue Monitor';
     const bus = new MusiqueSyncBus();
     busRef.current = bus;
+    const unsub = bus.subscribe((msg) => {
+      if (msg.type === 'CMD_SET_CUE_VOLUME' && msg.senderId !== senderId) {
+        setVolume(msg.volume);
+        setCueVolume(msg.volume);
+        if (typeof msg.muted === 'boolean') {
+          setMuted(msg.muted);
+          setCueMuted(msg.muted);
+        }
+      }
+    });
     return () => {
+      unsub();
       bus.close();
       busRef.current = null;
     };
-  }, []);
+  }, [senderId, setCueVolume, setCueMuted]);
 
   const applySink = useCallback(async (sinkId: string, labelHint?: string) => {
     if (!sinkId || sinkId === 'default') {
@@ -354,7 +370,13 @@ export function HeadphoneCueView() {
 
           <button
             type="button"
-            onClick={() => void playDeviceVerificationChime(activeSinkId || undefined, window)}
+            onClick={() =>
+              void playDeviceVerificationChime(
+                activeSinkId || undefined,
+                window,
+                muted ? 0 : volume
+              )
+            }
             className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 px-2.5 py-1.5 text-xs font-medium text-emerald-200 cursor-pointer"
           >
             <Volume2 className="w-3.5 h-3.5" />
@@ -394,7 +416,7 @@ export function HeadphoneCueView() {
               active
               isPlaying={isPlaying}
               volume={volume}
-              muted={false}
+              muted={muted}
               mediaView="video"
               captionsEnabled={false}
               crossfade={cueSettings}
@@ -446,16 +468,32 @@ export function HeadphoneCueView() {
 
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex items-center gap-1.5 mr-2">
-              <Volume2 className="w-3.5 h-3.5 text-zinc-400" />
+              <Headphones className="w-3.5 h-3.5 text-emerald-400" />
               <input
                 type="range"
                 min={0}
                 max={100}
-                value={volume}
-                onChange={(e) => setVolume(Number(e.target.value))}
+                value={muted ? 0 : volume}
+                onChange={(e) => {
+                  const next = Number(e.target.value);
+                  setVolume(next);
+                  setCueVolume(next);
+                  const nextMuted = next > 0 && muted ? false : muted;
+                  if (next > 0 && muted) setMuted(false);
+                  setCueMuted(nextMuted);
+                  busRef.current?.post({
+                    type: 'CMD_SET_CUE_VOLUME',
+                    senderId,
+                    volume: next,
+                    muted: nextMuted,
+                  });
+                }}
                 aria-label="Headphone cue monitor volume"
                 className="w-20 h-1.5 rounded-full accent-emerald-400 cursor-pointer"
               />
+              <span className="text-[11px] font-mono text-zinc-400 w-8 tabular-nums">
+                {muted ? 0 : volume}%
+              </span>
             </div>
 
             <button

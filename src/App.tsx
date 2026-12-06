@@ -385,6 +385,9 @@ export function App() {
   const saveMixFromCueRef = useRef<
     (outgoingQueueItemId: string, mix: QueueMixTransition) => void
   >(() => {});
+  const syncCueVolumeFromBusRef = useRef<
+    (volume: number, muted?: boolean) => void
+  >(() => {});
 
   const latestRecInputsRef = useRef({
     googleUser,
@@ -935,6 +938,9 @@ export function App() {
         case 'CMD_APPLY_MASHUP_FROM_CUE':
           saveMixFromCueRef.current(msg.outgoingQueueItemId, msg.mix);
           break;
+        case 'CMD_SET_CUE_VOLUME':
+          syncCueVolumeFromBusRef.current(msg.volume, msg.muted);
+          break;
         case 'CMD_TRACK_ENDED':
           handleTrackEnded();
           break;
@@ -1462,6 +1468,40 @@ export function App() {
   );
 
   saveMixFromCueRef.current = handleSaveMixTransition;
+  syncCueVolumeFromBusRef.current = (vol, isCueMuted) => {
+    audioDevices.setCueVolume(vol);
+    if (typeof isCueMuted === 'boolean') {
+      audioDevices.setCueMuted(isCueMuted);
+    }
+  };
+
+  const handleCueVolumeChange = useCallback(
+    (nextVolume: number) => {
+      audioDevices.setCueVolume(nextVolume);
+      const nextMuted = nextVolume > 0 && audioDevices.cueMuted ? false : audioDevices.cueMuted;
+      if (nextVolume > 0 && audioDevices.cueMuted) {
+        audioDevices.setCueMuted(false);
+      }
+      syncBusRef.current?.post({
+        type: 'CMD_SET_CUE_VOLUME',
+        senderId,
+        volume: nextVolume,
+        muted: nextMuted,
+      });
+    },
+    [audioDevices, senderId]
+  );
+
+  const handleToggleCueMute = useCallback(() => {
+    const nextMuted = !audioDevices.cueMuted;
+    audioDevices.setCueMuted(nextMuted);
+    syncBusRef.current?.post({
+      type: 'CMD_SET_CUE_VOLUME',
+      senderId,
+      volume: audioDevices.cueVolume,
+      muted: nextMuted,
+    });
+  }, [audioDevices, senderId]);
 
   // Apply chosen Main / AUX audio output to the main Musique window when changed
   useEffect(() => {
@@ -1486,6 +1526,8 @@ export function App() {
         curve: crossfade.curve,
         cueDeviceId: audioDevices.cueDeviceId || undefined,
         cueDeviceLabel: audioDevices.selectedCueDevice?.label,
+        cueVolume: audioDevices.cueVolume,
+        cueMuted: audioDevices.cueMuted,
         updatedAt: Date.now(),
       });
 
@@ -1512,6 +1554,8 @@ export function App() {
       crossfade.curve,
       audioDevices.cueDeviceId,
       audioDevices.selectedCueDevice,
+      audioDevices.cueVolume,
+      audioDevices.cueMuted,
       showToast,
     ]
   );
@@ -2588,6 +2632,12 @@ export function App() {
                   if (v > 0 && muted) setMuted(false);
                 }}
                 onToggleMute={() => setMuted((m) => !m)}
+                cueVolume={audioDevices.cueVolume}
+                cueMuted={audioDevices.cueMuted}
+                auxDeviceLabel={audioDevices.selectedMainDevice?.label}
+                cueDeviceLabel={audioDevices.selectedCueDevice?.label}
+                onCueVolumeChange={handleCueVolumeChange}
+                onToggleCueMute={handleToggleCueMute}
                 onMediaViewChange={setMediaView}
                 onToggleCaptions={() => setCaptionsEnabled((c) => !c)}
                 onDisplayTargetChange={handleDisplayTargetChange}
@@ -2737,6 +2787,12 @@ export function App() {
                   if (v > 0 && muted) setMuted(false);
                 }}
                 onToggleMute={() => setMuted((m) => !m)}
+                cueVolume={audioDevices.cueVolume}
+                cueMuted={audioDevices.cueMuted}
+                auxDeviceLabel={audioDevices.selectedMainDevice?.label}
+                cueDeviceLabel={audioDevices.selectedCueDevice?.label}
+                onCueVolumeChange={handleCueVolumeChange}
+                onToggleCueMute={handleToggleCueMute}
                 onMediaViewChange={setMediaView}
                 onToggleCaptions={() => setCaptionsEnabled((c) => !c)}
                 onDisplayTargetChange={handleDisplayTargetChange}
@@ -3048,7 +3104,13 @@ export function App() {
           }
         }}
         onUnlockAudioLabels={audioDevices.unlockAudioLabels}
-        onPingCueDevice={(id) => playDeviceVerificationChime(id, window)}
+        onPingCueDevice={(id) =>
+          playDeviceVerificationChime(
+            id,
+            window,
+            audioDevices.cueMuted ? 0 : audioDevices.cueVolume
+          )
+        }
         onOpenAudioDevicesModal={() => setShowAudioDevicesModal(true)}
         onToggleFullSongBuffer={handleToggleFullSongBuffer}
         onSave={handleSaveMixTransition}
@@ -3089,7 +3151,19 @@ export function App() {
           );
         }}
         onUnlockLabels={audioDevices.unlockAudioLabels}
-        onPingDevice={(id) => playDeviceVerificationChime(id, window)}
+        onPingDevice={(id) =>
+          playDeviceVerificationChime(
+            id,
+            window,
+            id && id === audioDevices.mainDeviceId
+              ? muted
+                ? 0
+                : volume
+              : audioDevices.cueMuted
+                ? 0
+                : audioDevices.cueVolume
+          )
+        }
         onClose={() => setShowAudioDevicesModal(false)}
       />
 

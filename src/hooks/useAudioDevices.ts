@@ -7,6 +7,27 @@ import {
 
 const MAIN_AUDIO_KEY = 'musique.mainAudioDeviceId.v1';
 const CUE_AUDIO_KEY = 'musique.cueAudioDeviceId.v1';
+const CUE_VOLUME_KEY = 'musique.cueAudioVolume.v1';
+const CUE_MUTED_KEY = 'musique.cueAudioMuted.v1';
+
+export function loadSavedCueVolume(): number {
+  try {
+    const raw = localStorage.getItem(CUE_VOLUME_KEY);
+    if (raw === null) return 85;
+    const num = Number(raw);
+    return Number.isFinite(num) ? Math.max(0, Math.min(100, Math.round(num))) : 85;
+  } catch {
+    return 85;
+  }
+}
+
+export function loadSavedCueMuted(): boolean {
+  try {
+    return localStorage.getItem(CUE_MUTED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 
 interface MediaDevicesWithAudioOutput extends MediaDevices {
   selectAudioOutput?: (options?: { deviceId?: string }) => Promise<MediaDeviceInfo>;
@@ -92,7 +113,8 @@ export async function applyWindowPreferredAudioOutput(
  */
 export async function playDeviceVerificationChime(
   deviceId?: string,
-  targetWindow: Window = window
+  targetWindow: Window = window,
+  volumePct = 85
 ): Promise<{ ok: boolean; error?: string }> {
   const AudioCtxCtor = (targetWindow as unknown as {
     AudioContext?: new (options?: AudioContextOptions & { sinkId?: string }) => AudioContextWithSinkId;
@@ -113,11 +135,16 @@ export async function playDeviceVerificationChime(
       await ctx.resume();
     }
 
+    if (volumePct <= 0) {
+      void ctx.close().catch(() => {});
+      return { ok: true };
+    }
+    const scale = Math.max(0.05, Math.min(1, volumePct / 100));
     const now = ctx.currentTime;
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(0.12, now + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.08, now + 0.16);
+    gain.gain.exponentialRampToValueAtTime(0.14 * scale, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.09 * scale, now + 0.16);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.34);
     gain.connect(ctx.destination);
 
@@ -158,6 +185,12 @@ export function useAudioDevices() {
   const [cueDeviceId, setCueDeviceIdState] = useState<string>(() =>
     loadSavedDeviceId(CUE_AUDIO_KEY, '')
   );
+  const [cueVolume, setCueVolumeState] = useState<number>(() =>
+    loadSavedCueVolume()
+  );
+  const [cueMuted, setCueMutedState] = useState<boolean>(() =>
+    loadSavedCueMuted()
+  );
 
   const capabilities = useMemo(() => checkAudioRoutingCapabilities(window), []);
 
@@ -170,6 +203,25 @@ export function useAudioDevices() {
   const setCueDeviceId = useCallback((id: string) => {
     setCueDeviceIdState(id);
     saveDeviceId(CUE_AUDIO_KEY, id);
+  }, []);
+
+  const setCueVolume = useCallback((vol: number) => {
+    const clamped = Math.max(0, Math.min(100, Math.round(vol)));
+    setCueVolumeState(clamped);
+    try {
+      localStorage.setItem(CUE_VOLUME_KEY, String(clamped));
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const setCueMuted = useCallback((muted: boolean) => {
+    setCueMutedState(muted);
+    try {
+      localStorage.setItem(CUE_MUTED_KEY, muted ? '1' : '0');
+    } catch {
+      // Ignore storage errors
+    }
   }, []);
 
   const scanDevices = useCallback(async () => {
@@ -317,10 +369,14 @@ export function useAudioDevices() {
     mergedDevices,
     mainDeviceId,
     cueDeviceId,
+    cueVolume,
+    cueMuted,
     selectedMainDevice,
     selectedCueDevice,
     setMainDeviceId,
     setCueDeviceId,
+    setCueVolume,
+    setCueMuted,
     labelsHidden,
     canQueryHost,
     hostPlatform,

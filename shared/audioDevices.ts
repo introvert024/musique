@@ -34,6 +34,8 @@ export interface HeadphoneCuePreviewPayload {
   curve: CrossfadeCurve;
   cueDeviceId?: string;
   cueDeviceLabel?: string;
+  cueVolume?: number;
+  cueMuted?: boolean;
   updatedAt: number;
 }
 

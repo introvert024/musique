@@ -77,6 +77,12 @@ interface StagePaneProps {
   onSeek: (seconds: number) => void;
   onVolumeChange: (volume: number) => void;
   onToggleMute: () => void;
+  cueVolume?: number;
+  cueMuted?: boolean;
+  auxDeviceLabel?: string;
+  cueDeviceLabel?: string;
+  onCueVolumeChange?: (volume: number) => void;
+  onToggleCueMute?: () => void;
   onMediaViewChange: (mode: MediaViewMode) => void;
   onToggleCaptions: () => void;
   onDisplayTargetChange: (target: DisplayTarget) => void;
@@ -132,6 +138,12 @@ export function StagePane({
   onSeek,
   onVolumeChange,
   onToggleMute,
+  cueVolume = 85,
+  cueMuted = false,
+  auxDeviceLabel,
+  cueDeviceLabel,
+  onCueVolumeChange,
+  onToggleCueMute,
   onMediaViewChange,
   onToggleCaptions,
   onDisplayTargetChange,
@@ -763,29 +775,79 @@ export function StagePane({
             </button>
           </div>
 
-          {/* Volume Control */}
-          <div className="hidden sm:flex items-center gap-2 flex-1 justify-end max-w-[145px]">
-            <button
-              type="button"
-              onClick={onToggleMute}
-              aria-label={muted ? 'Unmute' : 'Mute'}
-              className="text-zinc-400 hover:text-white transition cursor-pointer"
+          {/* Dual AUX + Headphone Volume Controls */}
+          <div className="flex flex-col gap-1 shrink-0 w-[144px] sm:w-[164px]">
+            <div
+              className="flex items-center gap-1.5"
+              title={`Main / AUX Volume (${auxDeviceLabel || 'Default Output'})`}
             >
-              {muted || volume === 0 ? (
-                <VolumeX className="w-4 h-4" />
-              ) : (
-                <Volume2 className="w-4 h-4" />
-              )}
-            </button>
-            <input
-              type="range"
-              min={0}
-              max={100}
-              value={muted ? 0 : volume}
-              onChange={(e) => onVolumeChange(Number(e.target.value))}
-              aria-label="Volume"
-              className="w-20 h-1 accent-rose-500 bg-white/20 rounded-full cursor-pointer"
-            />
+              <button
+                type="button"
+                onClick={onToggleMute}
+                aria-label={muted ? 'Unmute AUX volume' : 'Mute AUX volume'}
+                className={`inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider w-10 shrink-0 transition cursor-pointer ${
+                  muted || volume === 0
+                    ? 'text-zinc-500 hover:text-zinc-300'
+                    : 'text-rose-300 hover:text-rose-200'
+                }`}
+              >
+                {muted || volume === 0 ? (
+                  <VolumeX className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <Volume2 className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span>AUX</span>
+              </button>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={muted ? 0 : volume}
+                onChange={(e) => onVolumeChange(Number(e.target.value))}
+                aria-label="AUX main volume"
+                className="flex-1 min-w-0 h-1 accent-rose-500 bg-white/20 rounded-full cursor-pointer"
+              />
+              <span className="w-7 text-right text-[10px] font-mono text-zinc-400 tabular-nums shrink-0">
+                {muted ? 0 : volume}%
+              </span>
+            </div>
+
+            {onCueVolumeChange && (
+              <div
+                className="flex items-center gap-1.5"
+                title={`Headphones Volume (${cueDeviceLabel || 'Default Headphones'})`}
+              >
+                <button
+                  type="button"
+                  onClick={onToggleCueMute}
+                  aria-label={cueMuted ? 'Unmute headphone volume' : 'Mute headphone volume'}
+                  className={`inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider w-10 shrink-0 transition cursor-pointer ${
+                    cueMuted || cueVolume === 0
+                      ? 'text-zinc-500 hover:text-zinc-300'
+                      : 'text-emerald-300 hover:text-emerald-200'
+                  }`}
+                >
+                  {cueMuted || cueVolume === 0 ? (
+                    <VolumeX className="w-3.5 h-3.5 shrink-0" />
+                  ) : (
+                    <Headphones className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span>HP</span>
+                </button>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={cueMuted ? 0 : cueVolume}
+                  onChange={(e) => onCueVolumeChange(Number(e.target.value))}
+                  aria-label="Headphones cue volume"
+                  className="flex-1 min-w-0 h-1 accent-emerald-400 bg-white/20 rounded-full cursor-pointer"
+                />
+                <span className="w-7 text-right text-[10px] font-mono text-zinc-400 tabular-nums shrink-0">
+                  {cueMuted ? 0 : cueVolume}%
+                </span>
+              </div>
+            )}
           </div>
         </div>
       </div>
