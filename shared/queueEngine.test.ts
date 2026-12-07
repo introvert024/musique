@@ -3,6 +3,8 @@ import {
   advanceTrack,
   appendTracks,
   buildRemoteQueuePreview,
+  cloneQueueItemsWithMashups,
+  countQueueMashups,
   insertAndPlayNow,
   insertPlayNext,
   previousTrack,
@@ -10,6 +12,7 @@ import {
   reorderQueueItem,
   shufflePersonalQueue,
 } from './queueEngine.js';
+import { isMatchingMixTransition } from './crossfade.js';
 import { parseIsoDurationSeconds, parseYouTubeInput } from './url.js';
 import type { Track } from './types.js';
 
@@ -190,5 +193,63 @@ describe('YouTube & YouTube Music URL parser', () => {
     const previewStart = buildRemoteQueuePreview(state, 'off');
     expect(previewStart.map((i) => i.remoteRequestId)).toEqual(['req-b', undefined]);
     expect(previewStart[0].addedBy).toBe('Alex');
+  });
+
+  it('preserves and remaps custom mashup transitions when saving, loading, or appending queues', () => {
+    let seq = 0;
+    const savedItems = appendTracks(
+      { items: [], currentIndex: -1 },
+      [
+        makeTrack('aaaaaaaaaaa', 'Deck 1'),
+        makeTrack('bbbbbbbbbbb', 'Deck 2'),
+        makeTrack('ccccccccccc', 'Deck 3'),
+      ],
+      () => `orig-${++seq}`
+    ).items;
+
+    savedItems[0].mixTransition = {
+      targetQueueItemId: savedItems[1].queueItemId,
+      mixOutAtSeconds: 112,
+      nextStartAtSeconds: 27,
+      fadeDurationSeconds: 12,
+      fadeCurve: 'equal-power',
+    };
+    savedItems[1].mixTransition = {
+      targetQueueItemId: savedItems[2].queueItemId,
+      mixOutAtSeconds: 95,
+      nextStartAtSeconds: 10,
+      fadeDurationSeconds: 5,
+    };
+
+    expect(countQueueMashups(savedItems)).toBe(2);
+
+    let newSeq = 0;
+    const reloaded = appendTracks(
+      { items: [], currentIndex: -1 },
+      cloneQueueItemsWithMashups(savedItems, () => `copy-${++newSeq}`),
+      () => `loaded-${++newSeq}`
+    );
+
+    expect(reloaded.items[0].queueItemId).not.toBe(savedItems[0].queueItemId);
+    expect(
+      isMatchingMixTransition(
+        reloaded.items[0].mixTransition,
+        reloaded.items[1].queueItemId
+      )
+    ).toBe(true);
+    expect(reloaded.items[0].mixTransition).toEqual({
+      targetQueueItemId: reloaded.items[1].queueItemId,
+      mixOutAtSeconds: 112,
+      nextStartAtSeconds: 27,
+      fadeDurationSeconds: 12,
+      fadeCurve: 'equal-power',
+    });
+    expect(
+      isMatchingMixTransition(
+        reloaded.items[1].mixTransition,
+        reloaded.items[2].queueItemId
+      )
+    ).toBe(true);
+    expect(countQueueMashups(reloaded.items)).toBe(2);
   });
 });

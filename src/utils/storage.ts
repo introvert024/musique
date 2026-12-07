@@ -1,17 +1,22 @@
 import {
   DEFAULT_CROSSFADE_SETTINGS,
+  type CrossfadeCurve,
   type CrossfadeSettings,
 } from '../../shared/crossfade.js';
 import type {
   DedicatedAudioMode,
   MediaViewMode,
   QueueItem,
+  QueueMixTransition,
   RemoteQrMode,
   RemoteSessionCredentials,
   RepeatMode,
   SavedQueue,
 } from '../../shared/types.js';
-import type { QueueState } from '../../shared/queueEngine.js';
+import {
+  cloneQueueItemsWithMashups,
+  type QueueState,
+} from '../../shared/queueEngine.js';
 
 const STORAGE_KEYS = {
   activeQueue: 'musique.activeQueue.v1',
@@ -172,13 +177,70 @@ export function saveRecentSearches(queries: string[]): void {
   }
 }
 
-export function exportQueueJson(name: string, items: QueueItem[]): string {
+const VALID_CURVES = new Set<CrossfadeCurve>([
+  'smooth-s-curve',
+  'equal-power',
+  'linear',
+  'exponential',
+]);
+
+function sanitizeMixTransition(raw: unknown): QueueMixTransition | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const m = raw as Record<string, unknown>;
+  const mixOutAtSeconds =
+    typeof m.mixOutAtSeconds === 'number' &&
+    Number.isFinite(m.mixOutAtSeconds) &&
+    m.mixOutAtSeconds >= 0
+      ? m.mixOutAtSeconds
+      : undefined;
+  const nextStartAtSeconds =
+    typeof m.nextStartAtSeconds === 'number' &&
+    Number.isFinite(m.nextStartAtSeconds) &&
+    m.nextStartAtSeconds >= 0
+      ? m.nextStartAtSeconds
+      : undefined;
+  const fadeDurationSeconds =
+    typeof m.fadeDurationSeconds === 'number' &&
+    Number.isFinite(m.fadeDurationSeconds) &&
+    m.fadeDurationSeconds > 0
+      ? m.fadeDurationSeconds
+      : undefined;
+  const fadeCurve =
+    typeof m.fadeCurve === 'string' && VALID_CURVES.has(m.fadeCurve as CrossfadeCurve)
+      ? (m.fadeCurve as CrossfadeCurve)
+      : undefined;
+
+  if (
+    mixOutAtSeconds === undefined &&
+    nextStartAtSeconds === undefined &&
+    fadeDurationSeconds === undefined &&
+    fadeCurve === undefined
+  ) {
+    return undefined;
+  }
+
+  return {
+    targetQueueItemId:
+      typeof m.targetQueueItemId === 'string' ? m.targetQueueItemId : '',
+    mixOutAtSeconds,
+    nextStartAtSeconds,
+    fadeDurationSeconds,
+    fadeCurve,
+  };
+}
+
+export function exportQueueJson(
+  name: string,
+  items: QueueItem[],
+  crossfade?: CrossfadeSettings
+): string {
   return JSON.stringify(
     {
       app: 'musique',
-      version: 1,
+      version: 2,
       name,
       exportedAt: new Date().toISOString(),
+      crossfade,
       items,
     },
     null,
@@ -189,14 +251,16 @@ export function exportQueueJson(name: string, items: QueueItem[]): string {
 export function parseImportedQueueJson(raw: string): {
   name: string;
   items: QueueItem[];
+  crossfade?: CrossfadeSettings;
 } | null {
   try {
     const parsed = JSON.parse(raw) as {
       name?: unknown;
       items?: unknown;
+      crossfade?: unknown;
     };
     if (!parsed || !Array.isArray(parsed.items)) return null;
-    const validItems: QueueItem[] = [];
+    const rawItems: QueueItem[] = [];
     for (const item of parsed.items) {
       if (
         item &&
@@ -205,7 +269,10 @@ export function parseImportedQueueJson(raw: string): {
         typeof (item as QueueItem).title === 'string'
       ) {
         const q = item as QueueItem;
-        validItems.push({
+        const mixTransition = sanitizeMixTransition(
+          (item as { mixTransition?: unknown }).mixTransition
+        );
+        rawItems.push({
           videoId: q.videoId,
           title: q.title,
           artist: typeof q.artist === 'string' ? q.artist : 'Unknown Artist',
@@ -227,18 +294,33 @@ export function parseImportedQueueJson(raw: string): {
               ? q.videoThumbUrl
               : `https://i.ytimg.com/vi/${q.videoId}/hqdefault.jpg`,
           source: q.source || 'youtube',
-          queueItemId: `${q.videoId}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          queueItemId:
+            typeof q.queueItemId === 'string' && q.queueItemId
+              ? q.queueItemId
+              : `${q.videoId}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           addedAt: Date.now(),
+          mixTransition,
         });
       }
     }
-    if (validItems.length === 0) return null;
+    if (rawItems.length === 0) return null;
+
+    const validItems = cloneQueueItemsWithMashups(rawItems);
+    const importedCrossfade =
+      parsed.crossfade && typeof parsed.crossfade === 'object'
+        ? {
+            ...DEFAULT_CROSSFADE_SETTINGS,
+            ...(parsed.crossfade as Partial<CrossfadeSettings>),
+          }
+        : undefined;
+
     return {
       name:
         typeof parsed.name === 'string' && parsed.name.trim()
           ? parsed.name.trim()
           : 'Imported Queue',
       items: validItems,
+      crossfade: importedCrossfade,
     };
   } catch {
     return null;

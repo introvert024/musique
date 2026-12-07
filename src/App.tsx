@@ -28,6 +28,8 @@ import {
   advanceTrack,
   appendTracks,
   buildRemoteQueuePreview,
+  cloneQueueItemsWithMashups,
+  countQueueMashups,
   insertAndPlayNow,
   insertPlayNext,
   previousTrack,
@@ -1585,36 +1587,87 @@ export function App() {
 
   const handleSaveQueueAs = useCallback(
     (name: string) => {
+      const clonedItems = cloneQueueItemsWithMashups(queueState.items);
+      const mashupCount = countQueueMashups(clonedItems);
       const nextSaved: SavedQueue = {
         id: `sq-${Date.now()}`,
         name,
-        items: queueState.items,
+        items: clonedItems,
+        crossfade: { ...crossfade },
         createdAt: Date.now(),
         updatedAt: Date.now(),
       };
       setSavedQueues((prev) => [nextSaved, ...prev]);
       setActiveQueueName(name);
-      showToast(`Saved queue "${name}"`);
+      showToast(
+        mashupCount > 0
+          ? `Saved "${name}" (${clonedItems.length} tracks, ${mashupCount} mashup${mashupCount === 1 ? '' : 's'})`
+          : `Saved queue "${name}"`
+      );
     },
-    [queueState.items, showToast]
+    [crossfade, queueState.items, showToast]
+  );
+
+  const handleUpdateSavedQueue = useCallback(
+    (id: string) => {
+      if (queueState.items.length === 0) return;
+      const clonedItems = cloneQueueItemsWithMashups(queueState.items);
+      const mashupCount = countQueueMashups(clonedItems);
+      let updatedName = '';
+      setSavedQueues((prev) =>
+        prev.map((sq) => {
+          if (sq.id !== id) return sq;
+          updatedName = sq.name;
+          return {
+            ...sq,
+            items: clonedItems,
+            crossfade: { ...crossfade },
+            updatedAt: Date.now(),
+          };
+        })
+      );
+      if (updatedName) {
+        setActiveQueueName(updatedName);
+        showToast(
+          mashupCount > 0
+            ? `Updated "${updatedName}" (${clonedItems.length} tracks, ${mashupCount} mashup${mashupCount === 1 ? '' : 's'})`
+            : `Updated "${updatedName}" (${clonedItems.length} tracks)`
+        );
+      }
+    },
+    [crossfade, queueState.items, showToast]
   );
 
   const handleLoadSavedQueue = useCallback(
     (saved: SavedQueue, mode: 'replace' | 'append') => {
       if (mode === 'replace') {
         const cloned = appendTracks({ items: [], currentIndex: -1 }, saved.items);
+        const mashupCount = countQueueMashups(cloned.items);
         setQueueState(cloned);
+        if (saved.crossfade) {
+          setCrossfade(saved.crossfade);
+        }
         setActiveQueueName(saved.name);
         setQueueEnded(false);
         setCurrentTime(0);
         resumeTimeRef.current = 0;
         setTransitionInfo((t) => ({ trigger: 'manual', nonce: t.nonce + 1 }));
         setIsPlaying(cloned.items.length > 0);
-        showToast(`Loaded "${saved.name}"`);
+        showToast(
+          mashupCount > 0
+            ? `Loaded "${saved.name}" (${cloned.items.length} tracks, ${mashupCount} mashup${mashupCount === 1 ? '' : 's'})`
+            : `Loaded "${saved.name}"`
+        );
       } else {
+        const added = appendTracks({ items: [], currentIndex: -1 }, saved.items);
+        const mashupCount = countQueueMashups(added.items);
         setQueueState((prev) => appendTracks(prev, saved.items));
         setQueueEnded(false);
-        showToast(`Appended ${saved.items.length} tracks from "${saved.name}"`);
+        showToast(
+          mashupCount > 0
+            ? `Appended ${saved.items.length} tracks (${mashupCount} mashup${mashupCount === 1 ? '' : 's'}) from "${saved.name}"`
+            : `Appended ${saved.items.length} tracks from "${saved.name}"`
+        );
       }
     },
     [showToast]
@@ -1635,16 +1688,28 @@ export function App() {
   }, [showToast]);
 
   const handleImportQueue = useCallback(
-    (name: string, importedItems: QueueItem[]) => {
+    (
+      name: string,
+      importedItems: QueueItem[],
+      importedCrossfade?: CrossfadeSettings
+    ) => {
       const next = appendTracks({ items: [], currentIndex: -1 }, importedItems);
+      const mashupCount = countQueueMashups(next.items);
       setActiveQueueName(name);
       setQueueState(next);
+      if (importedCrossfade) {
+        setCrossfade(importedCrossfade);
+      }
       setQueueEnded(false);
       setCurrentTime(0);
       resumeTimeRef.current = 0;
       setTransitionInfo((t) => ({ trigger: 'instant', nonce: t.nonce + 1 }));
       setIsPlaying(next.items.length > 0);
-      showToast(`Imported "${name}" (${next.items.length} tracks)`);
+      showToast(
+        mashupCount > 0
+          ? `Imported "${name}" (${next.items.length} tracks, ${mashupCount} mashup${mashupCount === 1 ? '' : 's'})`
+          : `Imported "${name}" (${next.items.length} tracks)`
+      );
     },
     [showToast]
   );
@@ -2737,6 +2802,7 @@ export function App() {
                 activeQueueName={activeQueueName}
                 crossfadeEnabled={crossfade.enabled}
                 crossfadeDurationSeconds={crossfade.durationSeconds}
+                crossfadeSettings={crossfade}
                 crossfadeSessionControlEnabled={crossfade.sessionControlEnabled}
                 crossfadeSessionPaused={crossfadeSessionPaused}
                 preloadFullSong={Boolean(crossfade.preloadFullSong)}
@@ -2754,6 +2820,7 @@ export function App() {
                 onClearMixTransition={(id) => handleSaveMixTransition(id, undefined)}
                 onCycleRepeat={handleCycleRepeat}
                 onSaveQueueAs={handleSaveQueueAs}
+                onUpdateSavedQueue={handleUpdateSavedQueue}
                 onLoadSavedQueue={handleLoadSavedQueue}
                 onDeleteSavedQueue={handleDeleteSavedQueue}
                 onStartEmptyQueue={handleStartEmptyQueue}
@@ -2877,6 +2944,7 @@ export function App() {
                 activeQueueName={activeQueueName}
                 crossfadeEnabled={crossfade.enabled}
                 crossfadeDurationSeconds={crossfade.durationSeconds}
+                crossfadeSettings={crossfade}
                 crossfadeSessionControlEnabled={crossfade.sessionControlEnabled}
                 crossfadeSessionPaused={crossfadeSessionPaused}
                 preloadFullSong={Boolean(crossfade.preloadFullSong)}
@@ -2897,6 +2965,7 @@ export function App() {
                 onClearMixTransition={(id) => handleSaveMixTransition(id, undefined)}
                 onCycleRepeat={handleCycleRepeat}
                 onSaveQueueAs={handleSaveQueueAs}
+                onUpdateSavedQueue={handleUpdateSavedQueue}
                 onLoadSavedQueue={handleLoadSavedQueue}
                 onDeleteSavedQueue={handleDeleteSavedQueue}
                 onStartEmptyQueue={handleStartEmptyQueue}

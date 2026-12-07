@@ -1,5 +1,7 @@
+import { isMatchingMixTransition } from './crossfade.js';
 import type {
   QueueItem,
+  QueueMixTransition,
   RemoteQueuePreviewItem,
   RepeatMode,
   Track,
@@ -8,6 +10,8 @@ import type {
 export type QueuableTrack = Track & {
   addedBy?: string;
   remoteRequestId?: string;
+  queueItemId?: string;
+  mixTransition?: QueueMixTransition;
 };
 
 export function createQueueItem(
@@ -17,11 +21,69 @@ export function createQueueItem(
   const queueItemId = makeId
     ? makeId()
     : `${track.videoId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  return {
+  const copy: QueueItem = {
     ...track,
     queueItemId,
     addedAt: Date.now(),
   };
+  if (track.mixTransition) {
+    copy.mixTransition = { ...track.mixTransition };
+  }
+  return copy;
+}
+
+/**
+ * Clones a list of tracks/queue items with fresh `queueItemId`s while remapping
+ * `mixTransition.targetQueueItemId` so custom DJ mashups survive saving, loading,
+ * appending, and JSON export/import cleanly.
+ */
+export function cloneQueueItemsWithMashups(
+  tracks: QueuableTrack[],
+  makeId?: () => string
+): QueueItem[] {
+  if (tracks.length === 0) return [];
+  const oldIdToNewId = new Map<string, string>();
+  const cloned = tracks.map((src) => {
+    const nextItem = createQueueItem(src, makeId);
+    if (typeof src.queueItemId === 'string' && src.queueItemId) {
+      oldIdToNewId.set(src.queueItemId, nextItem.queueItemId);
+    }
+    return nextItem;
+  });
+
+  for (let i = 0; i < cloned.length; i += 1) {
+    const mix = cloned[i].mixTransition;
+    if (!mix) continue;
+    const oldTarget = mix.targetQueueItemId;
+    if (oldTarget && oldIdToNewId.has(oldTarget)) {
+      cloned[i].mixTransition = {
+        ...mix,
+        targetQueueItemId: oldIdToNewId.get(oldTarget)!,
+      };
+    } else if (!oldTarget && i + 1 < cloned.length) {
+      cloned[i].mixTransition = {
+        ...mix,
+        targetQueueItemId: cloned[i + 1].queueItemId,
+      };
+    } else {
+      delete cloned[i].mixTransition;
+    }
+  }
+
+  return cloned;
+}
+
+/**
+ * Counts how many adjacent transitions in a queue have valid custom mashup settings.
+ */
+export function countQueueMashups(items: QueueItem[]): number {
+  let count = 0;
+  for (let i = 0; i < items.length - 1; i += 1) {
+    if (isMatchingMixTransition(items[i].mixTransition, items[i + 1].queueItemId)) {
+      count += 1;
+    }
+  }
+  return count;
 }
 
 export interface QueueState {
@@ -35,7 +97,7 @@ export function appendTracks(
   makeId?: () => string
 ): QueueState {
   if (tracks.length === 0) return state;
-  const newItems = tracks.map((t) => createQueueItem(t, makeId));
+  const newItems = cloneQueueItemsWithMashups(tracks, makeId);
   const items = [...state.items, ...newItems];
   const currentIndex = state.currentIndex === -1 && items.length > 0 ? 0 : state.currentIndex;
   return { items, currentIndex };

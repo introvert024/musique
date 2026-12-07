@@ -59,6 +59,7 @@ export interface SavedQueue {
   id: string;
   name: string;
   items: QueueItem[];
+  crossfade?: CrossfadeSettings;
   createdAt: number;
   updatedAt: number;
 }

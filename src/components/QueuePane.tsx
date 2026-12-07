@@ -10,6 +10,7 @@ import {
   GripVertical,
   ListMusic,
   Plus,
+  RefreshCw,
   Repeat,
   Repeat1,
   Save,
@@ -19,7 +20,11 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { isMatchingMixTransition } from '../../shared/crossfade.js';
+import {
+  isMatchingMixTransition,
+  type CrossfadeSettings,
+} from '../../shared/crossfade.js';
+import { countQueueMashups } from '../../shared/queueEngine.js';
 import { formatDuration } from '../../shared/url.js';
 import type { QueueItem, RepeatMode, SavedQueue } from '../../shared/types.js';
 import type { PreloadStatus } from './DualDeckPlayer.js';
@@ -35,6 +40,7 @@ interface QueuePaneProps {
   activeQueueName: string;
   crossfadeEnabled?: boolean;
   crossfadeDurationSeconds?: number;
+  crossfadeSettings?: CrossfadeSettings;
   crossfadeSessionControlEnabled?: boolean;
   crossfadeSessionPaused?: boolean;
   preloadFullSong?: boolean;
@@ -52,10 +58,15 @@ interface QueuePaneProps {
   onClearMixTransition?: (outgoingQueueItemId: string) => void;
   onCycleRepeat: () => void;
   onSaveQueueAs: (name: string) => void;
+  onUpdateSavedQueue?: (id: string) => void;
   onLoadSavedQueue: (saved: SavedQueue, mode: 'replace' | 'append') => void;
   onDeleteSavedQueue: (id: string) => void;
   onStartEmptyQueue: () => void;
-  onImportQueue: (name: string, items: QueueItem[]) => void;
+  onImportQueue: (
+    name: string,
+    items: QueueItem[],
+    crossfade?: CrossfadeSettings
+  ) => void;
 }
 
 export function QueuePane({
@@ -66,6 +77,7 @@ export function QueuePane({
   activeQueueName,
   crossfadeEnabled = false,
   crossfadeDurationSeconds = 5,
+  crossfadeSettings,
   crossfadeSessionControlEnabled = false,
   crossfadeSessionPaused = false,
   preloadFullSong = false,
@@ -83,6 +95,7 @@ export function QueuePane({
   onClearMixTransition,
   onCycleRepeat,
   onSaveQueueAs,
+  onUpdateSavedQueue,
   onLoadSavedQueue,
   onDeleteSavedQueue,
   onStartEmptyQueue,
@@ -109,7 +122,7 @@ export function QueuePane({
   const totalSeconds = items.reduce((sum, item) => sum + (item.durationSeconds || 0), 0);
 
   const handleExportDownload = () => {
-    const json = exportQueueJson(activeQueueName, items);
+    const json = exportQueueJson(activeQueueName, items, crossfadeSettings);
     const blob = new Blob([json], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -119,16 +132,30 @@ export function QueuePane({
     URL.revokeObjectURL(url);
   };
 
-  const handleImportSubmit = () => {
-    const parsed = parseImportedQueueJson(importText);
+  const handleImportSubmit = (rawJsonOverride?: string) => {
+    const sourceText = rawJsonOverride ?? importText;
+    const parsed = parseImportedQueueJson(sourceText);
     if (!parsed) {
       setImportError('Invalid queue JSON. Paste an exported Musique queue JSON.');
       return;
     }
-    onImportQueue(parsed.name, parsed.items);
+    onImportQueue(parsed.name, parsed.items, parsed.crossfade);
     setImportText('');
     setImportError(null);
     setShowImportModal(false);
+  };
+
+  const handleImportFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        handleImportSubmit(reader.result);
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
   };
 
   return (
@@ -202,50 +229,71 @@ export function QueuePane({
             {/* Saved Queues List */}
             {savedQueues.length > 0 ? (
               <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
-                {savedQueues.map((sq) => (
-                  <div
-                    key={sq.id}
-                    className="flex items-center justify-between gap-2 rounded-lg bg-white/[0.04] px-2.5 py-1.5 text-xs"
-                  >
-                    <div className="min-w-0">
-                      <div className="font-medium text-zinc-100 truncate">
-                        {sq.name}
+                {savedQueues.map((sq) => {
+                  const mashupCount = countQueueMashups(sq.items);
+                  return (
+                    <div
+                      key={sq.id}
+                      className="flex items-center justify-between gap-2 rounded-lg bg-white/[0.04] px-2.5 py-1.5 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-medium text-zinc-100 truncate">
+                          {sq.name}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-zinc-400">
+                          <span>{sq.items.length} tracks</span>
+                          {mashupCount > 0 && (
+                            <span className="inline-flex items-center gap-0.5 rounded bg-sky-500/15 border border-sky-400/30 px-1 py-0.2 text-[9px] font-semibold text-sky-300">
+                              <Sparkles className="w-2.5 h-2.5" />
+                              <span>
+                                {mashupCount} mashup{mashupCount === 1 ? '' : 's'}
+                              </span>
+                            </span>
+                          )}
+                        </div>
                       </div>
-                      <div className="text-[10px] text-zinc-400">
-                        {sq.items.length} tracks
+                      <div className="flex items-center gap-1 shrink-0">
+                        {onUpdateSavedQueue && items.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => onUpdateSavedQueue(sq.id)}
+                            title={`Overwrite "${sq.name}" with current queue & mashups`}
+                            className="rounded bg-white/10 hover:bg-emerald-500/25 p-1 text-zinc-300 hover:text-emerald-200 transition cursor-pointer"
+                          >
+                            <RefreshCw className="w-3 h-3" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => onLoadSavedQueue(sq, 'replace')}
+                          className="rounded bg-rose-500/20 hover:bg-rose-500 px-2 py-0.5 text-[11px] text-rose-200 hover:text-white transition cursor-pointer"
+                        >
+                          Load
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onLoadSavedQueue(sq, 'append')}
+                          title="Append to current queue"
+                          className="rounded bg-white/10 hover:bg-white/20 px-2 py-0.5 text-[11px] text-zinc-200 transition cursor-pointer"
+                        >
+                          +Add
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteSavedQueue(sq.id)}
+                          aria-label={`Delete ${sq.name}`}
+                          className="p-1 text-zinc-500 hover:text-rose-400 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
                       </div>
                     </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => onLoadSavedQueue(sq, 'replace')}
-                        className="rounded bg-rose-500/20 hover:bg-rose-500 px-2 py-0.5 text-[11px] text-rose-200 hover:text-white transition cursor-pointer"
-                      >
-                        Load
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onLoadSavedQueue(sq, 'append')}
-                        title="Append to current queue"
-                        className="rounded bg-white/10 hover:bg-white/20 px-2 py-0.5 text-[11px] text-zinc-200 transition cursor-pointer"
-                      >
-                        +Add
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onDeleteSavedQueue(sq.id)}
-                        aria-label={`Delete ${sq.name}`}
-                        className="p-1 text-zinc-500 hover:text-rose-400 cursor-pointer"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             ) : (
               <p className="text-[11px] text-zinc-500">
-                No saved queues yet. Add songs and save a named queue anytime.
+                No saved queues yet. Add songs &amp; mashups and save a named queue anytime.
               </p>
             )}
 
@@ -272,11 +320,21 @@ export function QueuePane({
 
             {showImportModal && (
               <div className="space-y-2 pt-1">
+                <label className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-white/[0.07] hover:bg-white/[0.12] border border-white/15 py-1.5 text-[11px] font-medium text-zinc-200 cursor-pointer">
+                  <Upload className="w-3.5 h-3.5 text-sky-400" />
+                  <span>Choose Exported .json File</span>
+                  <input
+                    type="file"
+                    accept=".json,application/json"
+                    onChange={handleImportFileChange}
+                    className="hidden"
+                  />
+                </label>
                 <textarea
                   rows={3}
                   value={importText}
                   onChange={(e) => setImportText(e.target.value)}
-                  placeholder="Paste exported Musique JSON here..."
+                  placeholder="Or paste exported Musique JSON here..."
                   className="w-full rounded-lg bg-black/60 border border-white/10 p-2 text-[11px] font-mono text-zinc-200 focus:outline-none"
                 />
                 {importError && (
@@ -284,7 +342,7 @@ export function QueuePane({
                 )}
                 <button
                   type="button"
-                  onClick={handleImportSubmit}
+                  onClick={() => handleImportSubmit()}
                   className="w-full rounded-lg bg-rose-500 hover:bg-rose-400 py-1.5 text-xs font-semibold text-white cursor-pointer"
                 >
                   Load Imported Queue
