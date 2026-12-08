@@ -1,8 +1,11 @@
+import { useEffect, useState } from 'react';
 import {
   Activity,
   AudioWaveform,
   Clock,
+  HelpCircle,
   Lightbulb,
+  Link2,
   Lock,
   Radio,
   Shuffle,
@@ -89,7 +92,52 @@ export function QlcLinkModal({
   onOpenAudioDevices,
   onClose,
 }: QlcLinkModalProps) {
+  const [hostInput, setHostInput] = useState(status.host);
+  const [portInput, setPortInput] = useState(String(status.wsPort));
+  const [showGuide, setShowGuide] = useState(false);
+
+  useEffect(() => {
+    setHostInput(status.host);
+  }, [status.host]);
+
+  useEffect(() => {
+    setPortInput(String(status.wsPort));
+  }, [status.wsPort]);
+
   if (!open) return null;
+
+  const applyConnectionTarget = (overridePort?: number) => {
+    let nextHost = hostInput.trim() || '127.0.0.1';
+    let nextPort = overridePort ?? Number(portInput.trim());
+
+    // Allow pasting a full ws:// or http:// URL (e.g. ws://127.0.0.1:9998/qlcplusWS)
+    const urlMatch = nextHost.match(/^(?:wss?|https?):\/\/([^:/\s]+)(?::(\d+))?/i);
+    if (urlMatch) {
+      nextHost = urlMatch[1];
+      if (!overridePort && urlMatch[2]) {
+        nextPort = Number(urlMatch[2]);
+      }
+    } else if (nextHost.includes(':') && !nextHost.startsWith('[')) {
+      const [h, p] = nextHost.split(':');
+      if (h) nextHost = h.trim();
+      if (!overridePort && p && /^\d+$/.test(p.trim())) {
+        nextPort = Number(p.trim());
+      }
+    }
+
+    const validPort =
+      Number.isFinite(nextPort) && nextPort >= 1 && nextPort <= 65535
+        ? Math.round(nextPort)
+        : status.wsPort;
+
+    setHostInput(nextHost);
+    setPortInput(String(validPort));
+    void onUpdateConfig({
+      host: nextHost,
+      wsPort: validPort,
+      enabled: true,
+    });
+  };
 
   return (
     <div
@@ -211,6 +259,122 @@ export function QlcLinkModal({
                 {status.enabled ? 'Linked ON' : 'Enable Link'}
               </button>
             </div>
+          </div>
+
+          {/* Custom QLC+ Host / Port Linker (handles custom or changing WebSocket ports) */}
+          <div className="rounded-xl border border-white/12 bg-black/45 p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-white">
+                <Link2 className="w-3.5 h-3.5 text-sky-400" />
+                <span>QLC+ WebSocket Address &amp; Port</span>
+              </div>
+              <span className="font-mono text-[10px] text-zinc-400">
+                ws://{status.host}:{status.wsPort}/qlcplusWS
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={hostInput}
+                onChange={(e) => setHostInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') applyConnectionTarget();
+                }}
+                placeholder="127.0.0.1 or ws://127.0.0.1:9999"
+                aria-label="QLC+ host or WebSocket URL"
+                className="flex-1 min-w-[160px] rounded-lg bg-white/[0.05] border border-white/15 px-2.5 py-1.5 text-xs font-mono text-white placeholder:text-zinc-500 focus:outline-none focus:border-sky-400"
+              />
+              <div className="flex items-center gap-1">
+                <span className="text-[11px] text-zinc-400">Port:</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={65535}
+                  value={portInput}
+                  onChange={(e) => setPortInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') applyConnectionTarget();
+                  }}
+                  aria-label="QLC+ WebSocket port"
+                  className="w-20 rounded-lg bg-white/[0.05] border border-white/15 px-2 py-1.5 text-xs font-mono text-white focus:outline-none focus:border-sky-400"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => applyConnectionTarget()}
+                className="rounded-lg bg-sky-500/25 hover:bg-sky-500/35 border border-sky-400/45 px-3 py-1.5 text-xs font-bold text-sky-100 cursor-pointer"
+              >
+                Apply &amp; Link
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[10px] text-zinc-500">Quick ports:</span>
+                {[9999, 9998, 8080, 999].map((presetPort) => (
+                  <button
+                    key={presetPort}
+                    type="button"
+                    onClick={() => applyConnectionTarget(presetPort)}
+                    className={`rounded-md border px-2 py-0.5 font-mono text-[10px] cursor-pointer transition ${
+                      status.wsPort === presetPort
+                        ? 'bg-sky-500/25 border-sky-400 text-white'
+                        : 'bg-white/[0.04] hover:bg-white/10 border-white/10 text-zinc-300'
+                    }`}
+                  >
+                    :{presetPort}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowGuide((v) => !v)}
+                className="inline-flex items-center gap-1 text-[11px] text-sky-300 hover:text-sky-200 cursor-pointer"
+              >
+                <HelpCircle className="w-3.5 h-3.5" />
+                <span>{showGuide ? 'Hide Guide' : 'How it Works & Setup'}</span>
+              </button>
+            </div>
+
+            {status.lastError && (
+              <div className="rounded-lg border border-rose-400/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-200">
+                {status.lastError}
+              </div>
+            )}
+
+            {showGuide && (
+              <div className="rounded-lg border border-sky-400/25 bg-sky-950/20 p-3 text-[11px] text-zinc-300 space-y-1.5 leading-relaxed">
+                <div className="font-bold text-white">How QLC+ Light Link Works</div>
+                <p>
+                  Musique reads real-time bass, kick beats, drops, and BPM from your playing track
+                  (via <strong>Audio Bridge FFT</strong> for exact waveform beats, or the built-in{' '}
+                  <strong>Playback Clock</strong>) and sends widget triggers directly to QLC+ over{' '}
+                  <code className="text-sky-200">ws://host:port/qlcplusWS</code>.
+                </p>
+                <div className="font-bold text-white pt-1">How to Use &amp; Fix Changing Ports</div>
+                <ol className="list-decimal list-inside space-y-1 text-zinc-300">
+                  <li>
+                    Start <strong>QLC+</strong> with Web Access enabled (default is port{' '}
+                    <code className="text-sky-200">9999</code>, or lock it with{' '}
+                    <code className="text-sky-200">--web --web-port 9999</code>).
+                  </li>
+                  <li>
+                    If QLC+ opens on a different port, enter that port (or paste the{' '}
+                    <code className="text-sky-200">ws://...</code> / <code className="text-sky-200">http://127.0.0.1:PORT</code>{' '}
+                    address) above and click <strong>Apply &amp; Link</strong>.
+                  </li>
+                  <li>
+                    If Chrome/Edge on Vercel prompts for <strong>Local Network Access</strong>, click{' '}
+                    <strong>Allow</strong>.
+                  </li>
+                  <li>
+                    Adjust <strong>Sync Delay Compensation</strong> (<code className="text-sky-200">-400ms</code> to{' '}
+                    <code className="text-sky-200">+400ms</code>) if Bluetooth/speakers lag behind or ahead of DMX lights.
+                  </li>
+                </ol>
+              </div>
+            )}
           </div>
 
           {/* Audio <-> Light Zero-Delay & Offset Compensation */}
