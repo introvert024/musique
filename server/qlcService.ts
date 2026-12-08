@@ -22,6 +22,7 @@ export interface QlcConfigInput {
   parMode?: QlcParMode;
   moverMode?: QlcMoverMode;
   shuffleNow?: boolean;
+  testPulse?: boolean;
   flash?: QlcFlashType;
 }
 
@@ -242,15 +243,22 @@ export class QlcLightService {
       if (this.lockFullAuto) this.manualMode = 'AUTO';
     }
 
+    const wasEnabled = this.enabled;
     if (typeof input.enabled === 'boolean') {
       this.enabled = input.enabled;
-      if (this.enabled) {
-        this.ensureConnected();
-      } else {
-        this.disconnect();
-      }
-    } else if (hostChanged && this.enabled) {
+    }
+
+    if (!this.enabled) {
+      this.lastError = null;
       this.disconnect();
+    } else if (hostChanged && (wasEnabled || this.wsSocket)) {
+      this.lastError = null;
+      this.disconnect();
+      this.ensureConnected();
+    } else {
+      if (!wasEnabled) {
+        this.lastError = null;
+      }
       this.ensureConnected();
     }
 
@@ -277,10 +285,83 @@ export class QlcLightService {
     if (input.shuffleNow) {
       this.triggerRandomCombo('GROOVE');
     }
+    if (input.testPulse) {
+      this.beatCount += 1;
+      this.triggerRandomCombo('GROOVE');
+      this.setSlider(WIDGETS.masterPars, '/dj/master/pars', 255);
+      this.setSlider(WIDGETS.masterMovers, '/dj/master/movers', 255);
+      this.pulseFlash(WIDGETS.flashKick, '/dj/flash/kick', 180);
+    }
     if (input.flash) {
       this.triggerFlash(input.flash);
     }
 
+    return this.getStatus();
+  }
+
+  async autoDetect(): Promise<QlcStatusSnapshot> {
+    if (!this.canControlLocalQlc) {
+      return this.getStatus();
+    }
+
+    const candidates: Array<{ host: string; port: number }> = [
+      { host: '127.0.0.1', port: 9999 },
+      { host: 'localhost', port: 9999 },
+      { host: '127.0.0.1', port: 9998 },
+      { host: 'localhost', port: 9998 },
+      { host: '127.0.0.1', port: 8080 },
+      { host: '127.0.0.1', port: 999 },
+    ];
+
+    const probeOne = (host: string, port: number): Promise<{ host: string; port: number } | null> =>
+      new Promise((resolve) => {
+        let settled = false;
+        const finish = (ok: boolean) => {
+          if (settled) return;
+          settled = true;
+          resolve(ok ? { host, port } : null);
+        };
+        const req = http.request({
+          host,
+          port,
+          path: '/qlcplusWS',
+          headers: {
+            Connection: 'Upgrade',
+            Upgrade: 'websocket',
+            'Sec-WebSocket-Key': crypto.randomBytes(16).toString('base64'),
+            'Sec-WebSocket-Version': '13',
+          },
+        });
+        const timer = setTimeout(() => {
+          req.destroy();
+          finish(false);
+        }, 1200);
+        req.on('upgrade', (res, socket) => {
+          clearTimeout(timer);
+          const serverHeader = String(res.headers.server || '');
+          const looksLikeQlc = serverHeader.toLowerCase().includes('qlc');
+          socket.destroy();
+          finish(looksLikeQlc || port !== 8888);
+        });
+        req.on('response', () => {
+          clearTimeout(timer);
+          finish(false);
+        });
+        req.on('error', () => {
+          clearTimeout(timer);
+          finish(false);
+        });
+        req.end();
+      });
+
+    const results = await Promise.all(candidates.map((c) => probeOne(c.host, c.port)));
+    const found = results.find((r): r is { host: string; port: number } => Boolean(r));
+    if (found) {
+      return this.configure({ host: found.host, wsPort: found.port, enabled: true });
+    }
+
+    this.lastError =
+      'Auto-Detect could not find QLC+ 5 WebSocket on ports 9999, 9998, 8080, or 999. Start QLC+ 5 with Web Access (-w).';
     return this.getStatus();
   }
 
@@ -547,6 +628,7 @@ export class QlcLightService {
       this.wsBuffer = Buffer.alloc(0);
 
       // Push initial active mode & tempo once linked
+      this.sendWs('QLC+API|getWidgetsNumber');
       this.activateMode(this.manualMode === 'AUTO' ? this.activeMode : this.manualMode);
       this.sendWs(`${WIDGETS.speedDial}|SPEED_TIME|${Math.round(60000 / this.bpm)}`);
 
@@ -573,7 +655,10 @@ export class QlcLightService {
     req.on('error', (err) => {
       this.connected = false;
       this.wsSocket = null;
-      this.lastError = `Waiting for QLC+ 5 WebSocket on ${this.host}:${this.wsPort} (${err.message})`;
+      this.lastError =
+        this.wsPort === 8888
+          ? `Port 8888 is AutoDJ's web port, not QLC+ 5. Click :9999 or Auto-Detect Port above.`
+          : `Waiting for QLC+ 5 WebSocket on ws://${this.host}:${this.wsPort}/qlcplusWS (${err.message})`;
     });
     req.setTimeout(1500, () => {
       req.destroy();

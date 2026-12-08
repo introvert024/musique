@@ -102,6 +102,7 @@ export function useQlcLink(opts: {
   );
   const [usingFftTelemetry, setUsingFftTelemetry] = useState(false);
   const [isDirectBrowserWs, setIsDirectBrowserWs] = useState(false);
+  const [detectingQlc, setDetectingQlc] = useState(false);
 
   const lastFftAtRef = useRef<number>(0);
   const tapTimesRef = useRef<number[]>([]);
@@ -202,6 +203,37 @@ export function useQlcLink(opts: {
     }
     return statusRef.current;
   }, [activateDirectBrowserClient]);
+
+  const autoDetectQlc = useCallback(async () => {
+    setDetectingQlc(true);
+    try {
+      let next: QlcStatusSnapshot = statusRef.current;
+      if (useDirectBrowserRef.current && directClientRef.current) {
+        next = await directClientRef.current.autoDetect();
+      } else {
+        const res = await fetch('/api/qlc/probe', { method: 'POST' });
+        if (res.ok) {
+          next = (await res.json()) as QlcStatusSnapshot;
+        }
+      }
+      setStatus(next);
+      if (next.connected) {
+        const nextPrefs: SavedQlcPrefs = {
+          ...savedPrefs.current,
+          enabled: next.enabled,
+          host: next.host,
+          wsPort: next.wsPort,
+        };
+        savedPrefs.current = nextPrefs;
+        saveQlcPrefs(nextPrefs);
+      }
+      return next;
+    } catch {
+      return statusRef.current;
+    } finally {
+      setDetectingQlc(false);
+    }
+  }, []);
 
   // Sync saved preferences to server (or browser-direct WebSocket on Vercel) on initial mount
   useEffect(() => {
@@ -386,7 +418,9 @@ export function useQlcLink(opts: {
     manualBpm,
     usingFftTelemetry,
     isDirectBrowserWs,
+    detectingQlc,
     updateConfig,
+    autoDetectQlc,
     setTempoBpm,
     tapBpm,
   };

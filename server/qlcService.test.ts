@@ -37,4 +37,22 @@ describe('qlcService', () => {
     expect(svc.getStatus().lockFullAuto).toBe(true);
     expect(svc.getStatus().manualMode).toBe('AUTO');
   });
+
+  it('switches host/wsPort cleanly even when enabled: true and increments beats on testPulse', () => {
+    const svc = new QlcLightService();
+    svc.configure({ enabled: true, host: '127.0.0.1', wsPort: 8888 });
+    expect(svc.getStatus().wsPort).toBe(8888);
+
+    const switched = svc.configure({ enabled: true, host: 'localhost', wsPort: 9999, testPulse: true });
+    expect(switched.enabled).toBe(true);
+    expect(switched.host).toBe('localhost');
+    expect(switched.wsPort).toBe(9999);
+    expect(switched.beatCount).toBe(1);
+    expect(switched.lastError).toBeNull();
+
+    // Disable cleanly
+    const off = svc.configure({ enabled: false });
+    expect(off.enabled).toBe(false);
+    expect(off.connected).toBe(false);
+  });
 });

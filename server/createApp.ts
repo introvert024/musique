@@ -327,6 +327,10 @@ export function createApp() {
     res.json(qlcService.configure(body));
   });
 
+  app.post('/api/qlc/probe', async (_req, res) => {
+    res.json(await qlcService.autoDetect());
+  });
+
   app.post('/api/qlc/telemetry', (req, res) => {
     const body = (req.body || {}) as QlcTelemetryInput;
     qlcService.ingestTelemetry(body);

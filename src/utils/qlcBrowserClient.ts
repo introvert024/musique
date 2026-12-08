@@ -87,6 +87,7 @@ function pickDifferent<T>(list: T[], current: T): T {
 export class QlcBrowserDirectClient {
   private ws: WebSocket | null = null;
   private reconnectTimer: number | null = null;
+  private connectTimeoutTimer: number | null = null;
   private onStatusChange: (s: QlcStatusSnapshot) => void;
 
   private status: QlcStatusSnapshot = {
@@ -150,12 +151,22 @@ export class QlcBrowserDirectClient {
       if (this.status.lockFullAuto) this.status.manualMode = 'AUTO';
     }
 
+    const wasEnabled = this.status.enabled;
     if (typeof patch.enabled === 'boolean') {
       this.status.enabled = patch.enabled;
-      if (this.status.enabled) this.ensureConnected();
-      else this.disconnect();
-    } else if (hostChanged && this.status.enabled) {
+    }
+
+    if (!this.status.enabled) {
+      this.status.lastError = null;
       this.disconnect();
+    } else if (hostChanged && (wasEnabled || this.ws)) {
+      this.status.lastError = null;
+      this.disconnect();
+      this.ensureConnected();
+    } else {
+      if (!wasEnabled) {
+        this.status.lastError = null;
+      }
       this.ensureConnected();
     }
 
@@ -179,10 +190,79 @@ export class QlcBrowserDirectClient {
     if (patch.shuffleNow) {
       this.triggerRandomCombo('GROOVE');
     }
+    if (patch.testPulse) {
+      this.triggerTestPulse();
+    }
     if (typeof patch.flash === 'string') {
       this.triggerFlash(patch.flash as QlcFlashType);
     }
 
+    this.emitStatus();
+    return this.getStatus();
+  }
+
+  async autoDetect(): Promise<QlcStatusSnapshot> {
+    const candidates: Array<{ host: string; port: number }> = [
+      { host: '127.0.0.1', port: 9999 },
+      { host: 'localhost', port: 9999 },
+      { host: '127.0.0.1', port: 9998 },
+      { host: 'localhost', port: 9998 },
+      { host: '127.0.0.1', port: 8080 },
+      { host: '127.0.0.1', port: 999 },
+    ];
+
+    const probeOne = (host: string, port: number): Promise<{ host: string; port: number } | null> =>
+      new Promise((resolve) => {
+        let settled = false;
+        const finish = (ok: boolean) => {
+          if (settled) return;
+          settled = true;
+          resolve(ok ? { host, port } : null);
+        };
+        try {
+          const probeWs = new WebSocket(`ws://${host}:${port}/qlcplusWS`);
+          const timer = window.setTimeout(() => {
+            try {
+              probeWs.close();
+            } catch {}
+            finish(false);
+          }, 1400);
+
+          probeWs.onopen = () => {
+            try {
+              probeWs.send('QLC+API|getWidgetsNumber');
+            } catch {}
+          };
+          probeWs.onmessage = (ev) => {
+            if (typeof ev.data === 'string' && ev.data.includes('QLC+API')) {
+              window.clearTimeout(timer);
+              try {
+                probeWs.close();
+              } catch {}
+              finish(true);
+            }
+          };
+          probeWs.onerror = () => {
+            window.clearTimeout(timer);
+            finish(false);
+          };
+          probeWs.onclose = () => {
+            window.clearTimeout(timer);
+            finish(false);
+          };
+        } catch {
+          finish(false);
+        }
+      });
+
+    const results = await Promise.all(candidates.map((c) => probeOne(c.host, c.port)));
+    const found = results.find((r): r is { host: string; port: number } => Boolean(r));
+    if (found) {
+      return this.configure({ host: found.host, wsPort: found.port, enabled: true });
+    }
+
+    this.status.lastError =
+      'Auto-Detect could not find QLC+ 5 Web VC on 127.0.0.1/localhost (ports 9999, 9998, 8080, 999). Start QLC+ 5 with Web Access (-w) and allow Local Network permission in your browser.';
     this.emitStatus();
     return this.getStatus();
   }
@@ -384,9 +464,24 @@ export class QlcBrowserDirectClient {
     }
   }
 
+  private triggerTestPulse(): void {
+    this.status.beatCount += 1;
+    this.triggerRandomCombo('GROOVE');
+    this.sendWs(`${WIDGETS.masterPars}|255`);
+    this.sendWs(`${WIDGETS.masterMovers}|255`);
+    this.pulseFlash(WIDGETS.flashKick, 180);
+  }
+
   private pulseFlash(widgetId: number, durationMs: number): void {
     this.sendWs(`${widgetId}|255`);
     window.setTimeout(() => this.sendWs(`${widgetId}|0`), durationMs);
+  }
+
+  private clearConnectTimeout(): void {
+    if (this.connectTimeoutTimer !== null) {
+      window.clearTimeout(this.connectTimeoutTimer);
+      this.connectTimeoutTimer = null;
+    }
   }
 
   private ensureConnected(): void {
@@ -404,15 +499,20 @@ export class QlcBrowserDirectClient {
   }
 
   private disconnect(): void {
+    this.clearConnectTimeout();
     if (this.reconnectTimer !== null) {
       window.clearInterval(this.reconnectTimer);
       this.reconnectTimer = null;
     }
     if (this.ws) {
-      try {
-        this.ws.close();
-      } catch {}
+      const stale = this.ws;
       this.ws = null;
+      try {
+        stale.onopen = null;
+        stale.onclose = null;
+        stale.onerror = null;
+        stale.close();
+      } catch {}
     }
     this.status.connected = false;
     this.emitStatus();
@@ -420,14 +520,33 @@ export class QlcBrowserDirectClient {
 
   private openWs(): void {
     if (this.ws || !this.status.enabled) return;
+    const url = `ws://${this.status.host}:${this.status.wsPort}/qlcplusWS`;
     try {
-      const url = `ws://${this.status.host}:${this.status.wsPort}/qlcplusWS`;
       const ws = new WebSocket(url);
       this.ws = ws;
 
+      this.clearConnectTimeout();
+      this.connectTimeoutTimer = window.setTimeout(() => {
+        if (this.ws === ws && ws.readyState !== WebSocket.OPEN) {
+          this.ws = null;
+          try {
+            ws.onopen = null;
+            ws.onclose = null;
+            ws.onerror = null;
+            ws.close();
+          } catch {}
+          this.status.connected = false;
+          this.status.lastError = this.buildConnectionError(url);
+          this.emitStatus();
+        }
+      }, 2500);
+
       ws.onopen = () => {
+        if (this.ws !== ws) return;
+        this.clearConnectTimeout();
         this.status.connected = true;
         this.status.lastError = null;
+        this.sendWs('QLC+API|getWidgetsNumber');
         this.activateMode(
           this.status.manualMode === 'AUTO' ? this.status.activeMode : this.status.manualMode
         );
@@ -436,23 +555,42 @@ export class QlcBrowserDirectClient {
       };
 
       ws.onclose = () => {
+        if (this.ws !== ws) return;
+        this.clearConnectTimeout();
         this.ws = null;
         this.status.connected = false;
         this.emitStatus();
       };
 
       ws.onerror = () => {
+        if (this.ws !== ws) return;
+        this.clearConnectTimeout();
+        this.ws = null;
+        try {
+          ws.onopen = null;
+          ws.onclose = null;
+          ws.onerror = null;
+          ws.close();
+        } catch {}
         this.status.connected = false;
-        this.status.lastError =
-          'Could not reach ws://127.0.0.1:9999/qlcplusWS — make sure QLC+ 5 Web VC is running on this laptop (allow Local Network permission if browser asks).';
+        this.status.lastError = this.buildConnectionError(url);
         this.emitStatus();
       };
     } catch (err) {
+      this.clearConnectTimeout();
+      this.ws = null;
       this.status.connected = false;
       this.status.lastError =
-        err instanceof Error ? err.message : 'Browser WebSocket connection failed';
+        err instanceof Error ? err.message : `Could not reach ${url}`;
       this.emitStatus();
     }
+  }
+
+  private buildConnectionError(url: string): string {
+    if (this.status.wsPort === 8888) {
+      return `Could not reach ${url} — port 8888 is AutoDJ's web port, not QLC+ 5. Click :9999 or Auto-Detect Port above.`;
+    }
+    return `Could not reach ${url} — make sure QLC+ 5 Web VC is running on this laptop and click Allow if your browser asks for Local Network permission.`;
   }
 
   private sendWs(msg: string): void {

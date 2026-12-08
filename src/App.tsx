@@ -3345,7 +3345,9 @@ export function App() {
         usingFftTelemetry={qlcLink.usingFftTelemetry}
         audioBridgeActive={audioDevices.audioBridgeActive}
         isDirectBrowserWs={qlcLink.isDirectBrowserWs}
+        detectingQlc={qlcLink.detectingQlc}
         onUpdateConfig={qlcLink.updateConfig}
+        onAutoDetect={qlcLink.autoDetectQlc}
         onTapBpm={qlcLink.tapBpm}
         onChangeManualBpm={qlcLink.setTempoBpm}
         onOpenAudioDevices={() => setShowAudioDevicesModal(true)}
