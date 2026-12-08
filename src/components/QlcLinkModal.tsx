@@ -15,13 +15,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import type {
-  QlcEnergyMode,
-  QlcFlashType,
-  QlcMoverMode,
-  QlcParMode,
-  QlcStatusSnapshot,
-} from '../hooks/useQlcLink.js';
+import type { QlcStatusSnapshot } from '../hooks/useQlcLink.js';
 
 interface QlcLinkModalProps {
   open: boolean;
@@ -44,42 +38,6 @@ const SYNC_PRESETS: Array<{ label: string; ms: number; hint: string }> = [
   { label: '+45ms Bridge', ms: 45, hint: 'Audio Bridge output buffer' },
   { label: '+135ms Bluetooth', ms: 135, hint: 'Delays lights to match BT earbuds' },
   { label: '-60ms DMX Ahead', ms: -60, hint: 'Fires lights slightly early for movers' },
-];
-
-const ENERGY_MODES: Array<{ id: QlcEnergyMode; label: string }> = [
-  { id: 'CHILL', label: 'Chill' },
-  { id: 'GROOVE', label: 'Groove' },
-  { id: 'WAVE', label: 'Wave' },
-  { id: 'FIRE', label: 'Fire' },
-  { id: 'DROP', label: 'Drop' },
-  { id: 'SPEECH', label: 'Speech' },
-];
-
-const PAR_MODES: Array<{ id: QlcParMode; label: string }> = [
-  { id: 'CYBER', label: 'Cyber' },
-  { id: 'FIRE', label: 'Fire' },
-  { id: 'RAINBOW', label: 'Rainbow' },
-  { id: 'BOUNCE', label: 'Bounce' },
-  { id: 'WAVE', label: 'Wave' },
-  { id: 'CHILL', label: 'Chill' },
-  { id: 'OFF', label: 'Off' },
-];
-
-const MOVER_MODES: Array<{ id: QlcMoverMode; label: string }> = [
-  { id: 'FIG8', label: 'Figure-8' },
-  { id: 'CIRCLE', label: 'Circle' },
-  { id: 'XCROSS', label: 'X-Cross' },
-  { id: 'SLOW', label: 'Slow' },
-  { id: 'SNAP', label: 'Snap' },
-  { id: 'COLOR', label: 'Color Spin' },
-];
-
-const FLASH_PADS: Array<{ id: QlcFlashType; label: string; tone: string }> = [
-  { id: 'kick', label: 'Kick Flash', tone: 'bg-sky-500/20 border-sky-400/45 text-sky-100' },
-  { id: 'strobe', label: 'White Strobe', tone: 'bg-rose-500/20 border-rose-400/45 text-rose-100' },
-  { id: 'blinder', label: 'Stage Blinder', tone: 'bg-amber-500/20 border-amber-400/45 text-amber-100' },
-  { id: 'double-strobe', label: 'Double Strobe', tone: 'bg-violet-500/20 border-violet-400/45 text-violet-100' },
-  { id: 'stopall', label: 'Blackout', tone: 'bg-red-500/20 border-red-400/45 text-red-200' },
 ];
 
 export function QlcLinkModal({
@@ -571,93 +529,6 @@ export function QlcLinkModal({
                 <Shuffle className="w-3.5 h-3.5" />
                 <span>Shuffle Colors &amp; Movers</span>
               </button>
-            </div>
-          </div>
-
-          {/* Live Color, Mover Rotation & Flash Controls */}
-          <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3.5 space-y-3">
-            <div className="space-y-1.5">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                Scenes ({status.activeMode})
-              </div>
-              <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
-                {ENERGY_MODES.map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => void onUpdateConfig({ manualMode: m.id })}
-                    className={`rounded-lg border py-1.5 text-[11px] font-semibold cursor-pointer transition ${
-                      status.activeMode === m.id
-                        ? 'bg-sky-500/25 border-sky-400 text-white'
-                        : 'bg-black/45 hover:bg-white/10 border-white/10 text-zinc-300'
-                    }`}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                Par Colors ({status.activePar})
-              </div>
-              <div className="grid grid-cols-4 sm:grid-cols-7 gap-1.5">
-                {PAR_MODES.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => void onUpdateConfig({ parMode: p.id })}
-                    className={`rounded-lg border py-1.5 text-[11px] font-semibold cursor-pointer transition ${
-                      status.activePar === p.id
-                        ? 'bg-rose-500/25 border-rose-400 text-white'
-                        : 'bg-black/45 hover:bg-white/10 border-white/10 text-zinc-300'
-                    }`}
-                  >
-                    {p.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                Mover Rotations ({status.activeMover})
-              </div>
-              <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
-                {MOVER_MODES.map((mv) => (
-                  <button
-                    key={mv.id}
-                    type="button"
-                    onClick={() => void onUpdateConfig({ moverMode: mv.id })}
-                    className={`rounded-lg border py-1.5 text-[11px] font-semibold cursor-pointer transition ${
-                      status.activeMover === mv.id
-                        ? 'bg-emerald-500/25 border-emerald-400 text-white'
-                        : 'bg-black/45 hover:bg-white/10 border-white/10 text-zinc-300'
-                    }`}
-                  >
-                    {mv.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                Live Flash / Strobe Pads
-              </div>
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
-                {FLASH_PADS.map((fx) => (
-                  <button
-                    key={fx.id}
-                    type="button"
-                    onClick={() => void onUpdateConfig({ flash: fx.id })}
-                    className={`rounded-lg border py-1.5 px-2 text-[11px] font-bold cursor-pointer transition hover:brightness-125 ${fx.tone}`}
-                  >
-                    {fx.label}
-                  </button>
-                ))}
-              </div>
             </div>
           </div>
         </div>
