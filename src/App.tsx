@@ -3,6 +3,7 @@ import {
   ExternalLink,
   Headphones,
   Layers,
+  Lightbulb,
   ListMusic,
   Lock,
   Maximize2,
@@ -57,6 +58,7 @@ import type {
   Track,
 } from '../shared/types.js';
 import { AudioDevicesModal } from './components/AudioDevicesModal.js';
+import { QlcLinkModal } from './components/QlcLinkModal.js';
 import { CrossfadeModal } from './components/CrossfadeModal.js';
 import {
   DualDeckPlayer,
@@ -80,6 +82,7 @@ import {
   applyWindowPreferredAudioOutput,
   useAudioDevices,
 } from './hooks/useAudioDevices.js';
+import { useQlcLink } from './hooks/useQlcLink.js';
 import { useTrackLyrics } from './hooks/useTrackLyrics.js';
 import {
   ApiRequestError,
@@ -231,6 +234,7 @@ export function App() {
   const [crossfadeSessionPaused, setCrossfadeSessionPaused] = useState<boolean>(false);
   const [showCrossfadeModal, setShowCrossfadeModal] = useState<boolean>(false);
   const [showAudioDevicesModal, setShowAudioDevicesModal] = useState<boolean>(false);
+  const [showQlcModal, setShowQlcModal] = useState<boolean>(false);
   const [isInlineCuePlaying, setIsInlineCuePlaying] = useState<boolean>(false);
   const [editingMixIndex, setEditingMixIndex] = useState<number | null>(null);
   const audioDevices = useAudioDevices();
@@ -282,6 +286,12 @@ export function App() {
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [currentTime, setCurrentTime] = useState<number>(0);
   const [duration, setDuration] = useState<number>(0);
+  const qlcLink = useQlcLink({
+    isPlaying,
+    currentTime,
+    isCrossfading,
+    audioBridgeActive: audioDevices.audioBridgeActive,
+  });
   const resumeTimeRef = useRef<number>(0);
   const [transitionInfo, setTransitionInfo] = useState<{
     trigger: 'manual' | 'auto' | 'instant';
@@ -2413,6 +2423,7 @@ export function App() {
   const anyModalOpen =
     showCrossfadeModal ||
     showAudioDevicesModal ||
+    showQlcModal ||
     showLinkPhoneModal ||
     showAuthModal ||
     editingMixIndex !== null;
@@ -2504,6 +2515,36 @@ export function App() {
                   ? 'Audio • HP Cue'
                   : 'Audio • AUX Live'
                 : `Audio${audioDevices.mergedDevices.length > 0 ? ` (${audioDevices.mergedDevices.length})` : ''}`}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowQlcModal(true)}
+            title="Link Musique directly to QLC+ 5 lights with zero-delay beat & sync offset"
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition cursor-pointer ${
+              qlcLink.status.enabled
+                ? qlcLink.status.connected
+                  ? 'bg-sky-500/20 hover:bg-sky-500/30 border-sky-400/45 text-sky-100'
+                  : 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/45 text-amber-100'
+                : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/15 text-zinc-200'
+            }`}
+          >
+            <Lightbulb
+              className={`w-3.5 h-3.5 shrink-0 ${
+                qlcLink.status.enabled
+                  ? qlcLink.status.connected
+                    ? 'text-sky-300'
+                    : 'text-amber-300'
+                  : 'text-zinc-400'
+              }`}
+            />
+            <span>
+              {qlcLink.status.enabled
+                ? qlcLink.status.connected
+                  ? 'Lights • Live'
+                  : 'Lights • Linking'
+                : 'Lights'}
             </span>
           </button>
         </div>
@@ -3294,6 +3335,20 @@ export function App() {
         }
         onOpenAudioBridge={() => audioDevices.openAudioBridgeWindow(audioRoutingState)}
         onClose={() => setShowAudioDevicesModal(false)}
+      />
+
+      {/* QLC+ 5 Direct Light Link & Beat Sync Modal */}
+      <QlcLinkModal
+        open={showQlcModal}
+        status={qlcLink.status}
+        manualBpm={qlcLink.manualBpm}
+        usingFftTelemetry={qlcLink.usingFftTelemetry}
+        audioBridgeActive={audioDevices.audioBridgeActive}
+        onUpdateConfig={qlcLink.updateConfig}
+        onTapBpm={qlcLink.tapBpm}
+        onChangeManualBpm={qlcLink.setTempoBpm}
+        onOpenAudioDevices={() => setShowAudioDevicesModal(true)}
+        onClose={() => setShowQlcModal(false)}
       />
 
       {/* Link Phone QR Modal (Append-only guest queue) */}

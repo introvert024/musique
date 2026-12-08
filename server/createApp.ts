@@ -3,6 +3,7 @@ import express, { type Response } from 'express';
 import os from 'node:os';
 import { metric } from '@vercel/functions';
 import { detectHostLaptopAudioDevices } from './audioDevicesService.js';
+import { qlcService, type QlcConfigInput, type QlcTelemetryInput } from './qlcService.js';
 import { RemoteSessionError, remoteSessionService } from './remoteSessionService.js';
 import { youtubeService } from './youtubeService.js';
 
@@ -314,6 +315,22 @@ export function createApp() {
     } catch (err) {
       sendRemoteError(res, err, 'Failed to add song to queue');
     }
+  });
+
+  // QLC+ 5 Direct Light Link & Beat Sync
+  app.get('/api/qlc/status', (_req, res) => {
+    res.json(qlcService.getStatus());
+  });
+
+  app.post('/api/qlc/config', (req, res) => {
+    const body = (req.body || {}) as QlcConfigInput;
+    res.json(qlcService.configure(body));
+  });
+
+  app.post('/api/qlc/telemetry', (req, res) => {
+    const body = (req.body || {}) as QlcTelemetryInput;
+    qlcService.ingestTelemetry(body);
+    res.json({ ok: true });
   });
 
   return app;

@@ -1,0 +1,452 @@
+import {
+  Activity,
+  AudioWaveform,
+  Clock,
+  Lightbulb,
+  Lock,
+  Radio,
+  Shuffle,
+  Sparkles,
+  Unlock,
+  X,
+  Zap,
+} from 'lucide-react';
+import type {
+  QlcEnergyMode,
+  QlcFlashType,
+  QlcMoverMode,
+  QlcParMode,
+  QlcStatusSnapshot,
+} from '../hooks/useQlcLink.js';
+
+interface QlcLinkModalProps {
+  open: boolean;
+  status: QlcStatusSnapshot;
+  manualBpm: number;
+  usingFftTelemetry: boolean;
+  audioBridgeActive: boolean;
+  onUpdateConfig: (patch: Record<string, unknown>) => Promise<QlcStatusSnapshot>;
+  onTapBpm: () => void;
+  onChangeManualBpm: (bpm: number) => void;
+  onOpenAudioDevices: () => void;
+  onClose: () => void;
+}
+
+const SYNC_PRESETS: Array<{ label: string; ms: number; hint: string }> = [
+  { label: '0ms Instant', ms: 0, hint: 'Direct wired speakers / AUX' },
+  { label: '+45ms Bridge', ms: 45, hint: 'Audio Bridge output buffer' },
+  { label: '+135ms Bluetooth', ms: 135, hint: 'Delays lights to match BT earbuds' },
+  { label: '-60ms DMX Ahead', ms: -60, hint: 'Fires lights slightly early for movers' },
+];
+
+const ENERGY_MODES: Array<{ id: QlcEnergyMode; label: string }> = [
+  { id: 'CHILL', label: 'Chill' },
+  { id: 'GROOVE', label: 'Groove' },
+  { id: 'WAVE', label: 'Wave' },
+  { id: 'FIRE', label: 'Fire' },
+  { id: 'DROP', label: 'Drop' },
+  { id: 'SPEECH', label: 'Speech' },
+];
+
+const PAR_MODES: Array<{ id: QlcParMode; label: string }> = [
+  { id: 'CYBER', label: 'Cyber' },
+  { id: 'FIRE', label: 'Fire' },
+  { id: 'RAINBOW', label: 'Rainbow' },
+  { id: 'BOUNCE', label: 'Bounce' },
+  { id: 'WAVE', label: 'Wave' },
+  { id: 'CHILL', label: 'Chill' },
+  { id: 'OFF', label: 'Off' },
+];
+
+const MOVER_MODES: Array<{ id: QlcMoverMode; label: string }> = [
+  { id: 'FIG8', label: 'Figure-8' },
+  { id: 'CIRCLE', label: 'Circle' },
+  { id: 'XCROSS', label: 'X-Cross' },
+  { id: 'SLOW', label: 'Slow' },
+  { id: 'SNAP', label: 'Snap' },
+  { id: 'COLOR', label: 'Color Spin' },
+];
+
+const FLASH_PADS: Array<{ id: QlcFlashType; label: string; tone: string }> = [
+  { id: 'kick', label: 'Kick Flash', tone: 'bg-sky-500/20 border-sky-400/45 text-sky-100' },
+  { id: 'strobe', label: 'White Strobe', tone: 'bg-rose-500/20 border-rose-400/45 text-rose-100' },
+  { id: 'blinder', label: 'Stage Blinder', tone: 'bg-amber-500/20 border-amber-400/45 text-amber-100' },
+  { id: 'double-strobe', label: 'Double Strobe', tone: 'bg-violet-500/20 border-violet-400/45 text-violet-100' },
+  { id: 'stopall', label: 'Blackout', tone: 'bg-red-500/20 border-red-400/45 text-red-200' },
+];
+
+export function QlcLinkModal({
+  open,
+  status,
+  manualBpm,
+  usingFftTelemetry,
+  audioBridgeActive,
+  onUpdateConfig,
+  onTapBpm,
+  onChangeManualBpm,
+  onOpenAudioDevices,
+  onClose,
+}: QlcLinkModalProps) {
+  if (!open) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-[96] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="w-full max-w-2xl rounded-2xl border border-white/15 bg-[#0b0d16] shadow-2xl overflow-hidden text-zinc-100">
+        {/* Header */}
+        <div className="px-5 py-4 border-b border-white/10 bg-gradient-to-r from-sky-950/35 via-[#0e111b] to-emerald-950/35 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div
+              className={`w-9 h-9 rounded-xl border flex items-center justify-center ${
+                status.enabled && status.connected
+                  ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-300'
+                  : 'bg-sky-500/20 border-sky-400/40 text-sky-300'
+              }`}
+            >
+              <Lightbulb className="w-4 h-4" />
+            </div>
+            <div>
+              <h2 className="font-display text-base font-bold text-white">
+                QLC+ 5 Light Link &amp; Beat Sync
+              </h2>
+              <p className="text-[11px] text-zinc-400">
+                Direct zero-delay DMX/OSC sync straight from Musique playback &amp; audio FFT
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close QLC+ Light Link"
+            className="p-1.5 rounded-full text-zinc-400 hover:text-white hover:bg-white/10 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-5 space-y-4 max-h-[82vh] overflow-y-auto">
+          {!status.canControlLocalQlc && (
+            <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
+              QLC+ WebSocket/OSC runs locally on your laptop. Open Musique on{' '}
+              <code className="text-white">http://localhost:3001</code> to link directly with QLC+ 5.
+            </div>
+          )}
+
+          {/* Master Link Toggle & Connection Status */}
+          <div className="rounded-xl border border-white/12 bg-white/[0.03] p-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-1 min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-bold text-white">Link Musique → QLC+ 5</span>
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold border ${
+                    !status.enabled
+                      ? 'bg-white/5 border-white/15 text-zinc-400'
+                      : status.connected
+                        ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200'
+                        : 'bg-amber-500/20 border-amber-400/45 text-amber-200'
+                  }`}
+                >
+                  <Radio className={`w-2.5 h-2.5 ${status.enabled && status.connected ? 'animate-pulse' : ''}`} />
+                  <span>
+                    {!status.enabled
+                      ? 'Unlinked'
+                      : status.connected
+                        ? `Connected (${status.host}:${status.wsPort})`
+                        : `Waiting QLC+ (${status.host}:${status.wsPort})`}
+                  </span>
+                </span>
+              </div>
+              <p className="text-[11px] text-zinc-400">
+                {usingFftTelemetry || audioBridgeActive
+                  ? 'Live Audio Bridge FFT active — real-time bass, beat & drop tracking.'
+                  : 'Playback-clock sync active. Start Audio Output Bridge for live song FFT beats.'}
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {!audioBridgeActive && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenAudioDevices();
+                  }}
+                  className="inline-flex items-center gap-1 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 px-2.5 py-1.5 text-[11px] text-zinc-200 cursor-pointer"
+                >
+                  <AudioWaveform className="w-3.5 h-3.5 text-sky-400" />
+                  <span>Audio Bridge</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                disabled={!status.canControlLocalQlc}
+                onClick={() => void onUpdateConfig({ enabled: !status.enabled })}
+                className={`rounded-xl px-4 py-2 text-xs font-bold border transition cursor-pointer disabled:opacity-50 ${
+                  status.enabled
+                    ? 'bg-emerald-500 hover:bg-emerald-400 border-emerald-400 text-slate-950 shadow-lg'
+                    : 'bg-sky-500/20 hover:bg-sky-500/30 border-sky-400/45 text-sky-100'
+                }`}
+              >
+                {status.enabled ? 'Linked ON' : 'Enable Link'}
+              </button>
+            </div>
+          </div>
+
+          {/* Audio <-> Light Zero-Delay & Offset Compensation */}
+          <div className="rounded-xl border border-sky-500/25 bg-sky-950/15 p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-sky-200">
+                <Clock className="w-3.5 h-3.5 text-sky-400" />
+                <span>Audio ↔ Light Sync Delay Compensation</span>
+              </div>
+              <span className="font-mono text-xs font-bold text-white bg-black/60 border border-white/15 rounded-md px-2 py-0.5">
+                {status.syncOffsetMs === 0
+                  ? '0 ms (Instant)'
+                  : status.syncOffsetMs > 0
+                    ? `+${status.syncOffsetMs} ms (Delay lights)`
+                    : `${status.syncOffsetMs} ms (DMX ahead)`}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2.5">
+              <span className="text-[10px] font-mono text-zinc-400">-400ms</span>
+              <input
+                type="range"
+                min={-400}
+                max={400}
+                step={5}
+                value={status.syncOffsetMs}
+                onChange={(e) =>
+                  void onUpdateConfig({ syncOffsetMs: Number(e.target.value) })
+                }
+                aria-label="Audio to light sync offset milliseconds"
+                className="flex-1 h-1.5 accent-sky-400 cursor-pointer"
+              />
+              <span className="text-[10px] font-mono text-zinc-400">+400ms</span>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+              {SYNC_PRESETS.map((preset) => {
+                const active = status.syncOffsetMs === preset.ms;
+                return (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    title={preset.hint}
+                    onClick={() => void onUpdateConfig({ syncOffsetMs: preset.ms })}
+                    className={`rounded-lg border px-2 py-1.5 text-left transition cursor-pointer ${
+                      active
+                        ? 'bg-sky-500/25 border-sky-400 text-white'
+                        : 'bg-black/45 hover:bg-white/10 border-white/10 text-zinc-300'
+                    }`}
+                  >
+                    <div className="text-[11px] font-bold">{preset.label}</div>
+                    <div className="text-[9px] text-zinc-400 truncate">{preset.hint}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Automation Flags + BPM Tap */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                void onUpdateConfig({ lockFullAuto: !status.lockFullAuto })
+              }
+              className={`inline-flex items-center justify-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-semibold cursor-pointer transition ${
+                status.lockFullAuto
+                  ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200'
+                  : 'bg-amber-500/15 border-amber-400/35 text-amber-200'
+              }`}
+            >
+              {status.lockFullAuto ? (
+                <Lock className="w-3.5 h-3.5" />
+              ) : (
+                <Unlock className="w-3.5 h-3.5" />
+              )}
+              <span>{status.lockFullAuto ? 'Auto Locked' : 'Manual Open'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                void onUpdateConfig({ autoStrobe: !status.autoStrobe })
+              }
+              className={`inline-flex items-center justify-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-semibold cursor-pointer transition ${
+                status.autoStrobe
+                  ? 'bg-sky-500/20 border-sky-400/45 text-sky-200'
+                  : 'bg-white/[0.04] border-white/10 text-zinc-400'
+              }`}
+            >
+              <Zap className="w-3.5 h-3.5" />
+              <span>Auto Strobe: {status.autoStrobe ? 'ON' : 'OFF'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                void onUpdateConfig({ autoBlackout: !status.autoBlackout })
+              }
+              className={`inline-flex items-center justify-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-semibold cursor-pointer transition ${
+                status.autoBlackout
+                  ? 'bg-rose-500/20 border-rose-400/45 text-rose-200'
+                  : 'bg-white/[0.04] border-white/10 text-zinc-400'
+              }`}
+            >
+              <span>Blackout Pause: {status.autoBlackout ? 'ON' : 'OFF'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                void onUpdateConfig({ randomVariety: !status.randomVariety })
+              }
+              className={`inline-flex items-center justify-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-semibold cursor-pointer transition ${
+                status.randomVariety
+                  ? 'bg-violet-500/20 border-violet-400/45 text-violet-200'
+                  : 'bg-white/[0.04] border-white/10 text-zinc-400'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Random FX: {status.randomVariety ? 'ON' : 'OFF'}</span>
+            </button>
+          </div>
+
+          {/* Tempo Tap + Shuffle */}
+          <div className="rounded-xl border border-white/10 bg-black/40 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Activity className="w-3.5 h-3.5 text-emerald-400" />
+              <span className="text-xs font-semibold text-zinc-200">
+                Tempo: <strong className="font-mono text-white">{usingFftTelemetry ? status.bpm : manualBpm} BPM</strong>
+              </span>
+              {!usingFftTelemetry && (
+                <>
+                  <input
+                    type="range"
+                    min={70}
+                    max={175}
+                    value={manualBpm}
+                    onChange={(e) => onChangeManualBpm(Number(e.target.value))}
+                    aria-label="Manual playback clock BPM"
+                    className="w-24 h-1 accent-emerald-400 cursor-pointer"
+                  />
+                  <button
+                    type="button"
+                    onClick={onTapBpm}
+                    className="rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 px-2.5 py-1 text-[11px] font-bold text-white cursor-pointer"
+                  >
+                    Tap BPM
+                  </button>
+                </>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void onUpdateConfig({ shuffleNow: true })}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-violet-500/25 hover:bg-violet-500/35 border border-violet-400/45 px-3 py-1 text-xs font-semibold text-violet-100 cursor-pointer"
+            >
+              <Shuffle className="w-3.5 h-3.5" />
+              <span>Shuffle Colors &amp; Movers</span>
+            </button>
+          </div>
+
+          {/* Live Color, Mover Rotation & Flash Controls */}
+          <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3.5 space-y-3">
+            <div className="space-y-1.5">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                Scenes ({status.activeMode})
+              </div>
+              <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+                {ENERGY_MODES.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => void onUpdateConfig({ manualMode: m.id })}
+                    className={`rounded-lg border py-1.5 text-[11px] font-semibold cursor-pointer transition ${
+                      status.activeMode === m.id
+                        ? 'bg-sky-500/25 border-sky-400 text-white'
+                        : 'bg-black/45 hover:bg-white/10 border-white/10 text-zinc-300'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                Par Colors ({status.activePar})
+              </div>
+              <div className="grid grid-cols-4 sm:grid-cols-7 gap-1.5">
+                {PAR_MODES.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => void onUpdateConfig({ parMode: p.id })}
+                    className={`rounded-lg border py-1.5 text-[11px] font-semibold cursor-pointer transition ${
+                      status.activePar === p.id
+                        ? 'bg-rose-500/25 border-rose-400 text-white'
+                        : 'bg-black/45 hover:bg-white/10 border-white/10 text-zinc-300'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                Mover Rotations ({status.activeMover})
+              </div>
+              <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+                {MOVER_MODES.map((mv) => (
+                  <button
+                    key={mv.id}
+                    type="button"
+                    onClick={() => void onUpdateConfig({ moverMode: mv.id })}
+                    className={`rounded-lg border py-1.5 text-[11px] font-semibold cursor-pointer transition ${
+                      status.activeMover === mv.id
+                        ? 'bg-emerald-500/25 border-emerald-400 text-white'
+                        : 'bg-black/45 hover:bg-white/10 border-white/10 text-zinc-300'
+                    }`}
+                  >
+                    {mv.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                Live Flash / Strobe Pads
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+                {FLASH_PADS.map((fx) => (
+                  <button
+                    key={fx.id}
+                    type="button"
+                    onClick={() => void onUpdateConfig({ flash: fx.id })}
+                    className={`rounded-lg border py-1.5 px-2 text-[11px] font-bold cursor-pointer transition hover:brightness-125 ${fx.tone}`}
+                  >
+                    {fx.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

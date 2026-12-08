@@ -49,6 +49,7 @@ export function AudioBridgeView() {
   const syncBusRef = useRef<MusiqueSyncBus | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const fftCleanupRef = useRef<(() => void) | null>(null);
 
   const [routing, setRouting] = useState<AudioRoutingStatePayload>(
     () => loadAudioRoutingSnapshot() ?? DEFAULT_ROUTING
@@ -86,6 +87,10 @@ export function AudioBridgeView() {
 
   const stopBridge = useCallback(
     (silent = false) => {
+      if (fftCleanupRef.current) {
+        fftCleanupRef.current();
+        fftCleanupRef.current = null;
+      }
       const stream = streamRef.current;
       if (stream) {
         for (const track of stream.getTracks()) {
@@ -264,6 +269,134 @@ export function AudioBridgeView() {
       await audioEl.play();
       bridgeActiveRef.current = true;
       setBridgeActive(true);
+
+      // Start lightweight zero-output-delay FFT analyzer for QLC+ beat/drop sync
+      try {
+        const AudioCtx = window.AudioContext;
+        if (AudioCtx) {
+          const ctx = new AudioCtx();
+          const source = ctx.createMediaStreamSource(audioOnlyStream);
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 1024;
+          analyser.smoothingTimeConstant = 0.52;
+          source.connect(analyser);
+
+          const bins = new Uint8Array(analyser.frequencyBinCount);
+          const fluxHist: number[] = [];
+          const shortRmsHist: number[] = [];
+          const baseRmsHist: number[] = [];
+          const beatIntervals: number[] = [];
+          let prevBass = 0;
+          let lastBeatMs = 0;
+          let lastDropMs = 0;
+          let lastPostMs = 0;
+          let estBpm = 124;
+          let slowRmsPeak = 0.08;
+          let rafId = 0;
+
+          const tick = () => {
+            if (!bridgeActiveRef.current) return;
+            analyser.getByteFrequencyData(bins);
+            let bassSum = 0;
+            for (let i = 1; i <= 5; i += 1) bassSum += bins[i];
+            let midSum = 0;
+            for (let i = 6; i <= 45; i += 1) midSum += bins[i];
+            let highSum = 0;
+            for (let i = 46; i <= 240; i += 1) highSum += bins[i];
+
+            const rawBass = bassSum / (5 * 255);
+            const rawMid = midSum / (40 * 255);
+            const rawHigh = highSum / (195 * 255);
+            const rawRms = Math.min(1, rawBass * 0.5 + rawMid * 0.35 + rawHigh * 0.25);
+
+            slowRmsPeak = Math.max(0.08, Math.max(rawRms, slowRmsPeak * 0.9992));
+            const normRms = Math.min(1, rawRms / slowRmsPeak);
+            const bass = Math.min(1, rawBass / slowRmsPeak);
+            const mid = Math.min(1, rawMid / slowRmsPeak);
+            const high = Math.min(1, rawHigh / slowRmsPeak);
+
+            const flux = Math.max(0, rawBass - prevBass);
+            prevBass = rawBass;
+            fluxHist.push(flux);
+            if (fluxHist.length > 42) fluxHist.shift();
+            const meanFlux = fluxHist.reduce((a, b) => a + b, 0) / fluxHist.length;
+            const stdFlux = Math.sqrt(
+              fluxHist.reduce((a, b) => a + (b - meanFlux) ** 2, 0) / fluxHist.length
+            );
+
+            shortRmsHist.push(normRms);
+            if (shortRmsHist.length > 8) shortRmsHist.shift();
+            const shortEnergy =
+              shortRmsHist.reduce((a, b) => a + b, 0) / shortRmsHist.length;
+
+            baseRmsHist.push(normRms);
+            if (baseRmsHist.length > 150) baseRmsHist.shift();
+            const baseEnergy =
+              baseRmsHist.reduce((a, b) => a + b, 0) / baseRmsHist.length;
+
+            const now = performance.now();
+            const minGap = Math.max(220, Math.min(350, (60000 / estBpm) * 0.46));
+            let isBeat = false;
+            if (
+              rawRms > 0.015 &&
+              fluxHist.length >= 8 &&
+              flux > meanFlux + Math.max(0.018, stdFlux * 1.15) &&
+              now - lastBeatMs > minGap
+            ) {
+              isBeat = true;
+              if (lastBeatMs > 0 && now - lastBeatMs < 1500) {
+                beatIntervals.push(now - lastBeatMs);
+                if (beatIntervals.length > 10) beatIntervals.shift();
+                if (beatIntervals.length >= 3) {
+                  const sorted = [...beatIntervals].sort((a, b) => a - b);
+                  let instBpm = 60000 / sorted[Math.floor(sorted.length / 2)];
+                  while (instBpm < 75) instBpm *= 2;
+                  while (instBpm > 165) instBpm /= 2;
+                  estBpm = estBpm * 0.75 + instBpm * 0.25;
+                }
+              }
+              lastBeatMs = now;
+            }
+
+            const isDrop =
+              rawRms > 0.03 &&
+              shortEnergy > Math.max(0.55, baseEnergy * 1.38) &&
+              bass > 0.6 &&
+              now - lastDropMs > 3000;
+            if (isDrop) lastDropMs = now;
+
+            const isBuildup =
+              rawRms > 0.02 && high > 0.48 && high > bass * 1.35 && shortEnergy < 0.68;
+
+            if (isBeat || isDrop || now - lastPostMs >= 36) {
+              lastPostMs = now;
+              syncBusRef.current?.post({
+                type: 'QLC_AUDIO_TELEMETRY',
+                senderId,
+                bass,
+                mid,
+                high,
+                rms: normRms,
+                beat: isBeat,
+                drop: isDrop,
+                buildup: isBuildup,
+                bpm: Math.round(estBpm),
+                timestamp: Date.now(),
+              });
+            }
+
+            rafId = window.requestAnimationFrame(tick);
+          };
+
+          rafId = window.requestAnimationFrame(tick);
+          fftCleanupRef.current = () => {
+            window.cancelAnimationFrame(rafId);
+            void ctx.close().catch(() => {});
+          };
+        }
+      } catch {
+        // Fallback to playback-clock sync if AudioContext unavailable
+      }
       setStatusNote(
         `Routing live to ${currentRouting.activeDeviceLabel}. You can minimize this window while using Musique.`
       );

@@ -191,6 +191,19 @@ export type SyncMessage =
       senderId: string;
       deviceId?: string;
       volumePct?: number;
+    }
+  | {
+      type: 'QLC_AUDIO_TELEMETRY';
+      senderId: string;
+      bass: number;
+      mid: number;
+      high: number;
+      rms: number;
+      beat: boolean;
+      drop: boolean;
+      buildup: boolean;
+      bpm: number;
+      timestamp: number;
     };
 
 export type RemoteQrMode = 'fixed' | 'variable';
