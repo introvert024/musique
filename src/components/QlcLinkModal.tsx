@@ -3,6 +3,7 @@ import {
   Activity,
   AudioWaveform,
   Clock,
+  ExternalLink,
   HelpCircle,
   Lightbulb,
   Link2,
@@ -91,7 +92,7 @@ export function QlcLinkModal({
     const validPort =
       Number.isFinite(nextPort) && nextPort >= 1 && nextPort <= 65535
         ? Math.round(nextPort)
-        : status.wsPort;
+        : status.wsPort || 8888;
 
     setHostInput(nextHost);
     setPortInput(String(validPort));
@@ -124,10 +125,10 @@ export function QlcLinkModal({
             </div>
             <div>
               <h2 className="font-display text-base font-bold text-white">
-                QLC+ 5 Light Link &amp; Beat Sync
+                Auto-DJ Light Brain Link &amp; Beat Sync
               </h2>
               <p className="text-[11px] text-zinc-400">
-                Direct zero-delay DMX/OSC sync straight from Musique playback &amp; audio FFT
+                Links Musique playback &amp; beats into QLC+ Auto-DJ Light Brain (127.0.0.1:8888), which controls QLC+ 5
               </p>
             </div>
           </div>
@@ -145,20 +146,21 @@ export function QlcLinkModal({
         <div className="p-5 space-y-4 max-h-[82vh] overflow-y-auto">
           {isDirectBrowserWs ? (
             <div className="rounded-xl border border-sky-400/35 bg-sky-500/10 px-3.5 py-2.5 text-xs text-sky-100 leading-relaxed">
-              <strong className="text-white">Browser-Direct QLC+ Mode (Vercel → Laptop):</strong>{' '}
-              Musique connects straight from your browser to{' '}
+              <strong className="text-white">Brain-Link Mode (Vercel → Auto-DJ Brain):</strong>{' '}
+              Musique sends playback, beats &amp; sync lag straight to{' '}
               <code className="text-sky-200">
-                ws://{status.host}:{status.wsPort}/qlcplusWS
-              </code>{' '}
-              on your laptop. Keep QLC+ 5 Web VC open locally, and click{' '}
-              <strong className="text-white">Allow</strong> if Chrome/Edge asks for Local Network
-              access.
+                http://{status.host}:{status.wsPort}
+              </code>
+              .{' '}
+              <strong className="text-white">QLC+ Auto-DJ Light Brain</strong> remains the main
+              controller driving QLC+ 5! Click <strong className="text-white">Allow</strong> if
+              Chrome/Edge asks for Local Network access.
             </div>
           ) : (
             !status.canControlLocalQlc && (
               <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
-                QLC+ WebSocket/OSC runs locally on your laptop. Open Musique on{' '}
-                <code className="text-white">http://localhost:3001</code> to link directly with QLC+ 5.
+                Auto-DJ Light Brain runs locally on your laptop at{' '}
+                <code className="text-white">http://127.0.0.1:8888</code>.
               </div>
             )
           )}
@@ -166,13 +168,13 @@ export function QlcLinkModal({
           {/* Master Link Toggle & Connection Status */}
           <div className="rounded-xl border border-white/12 bg-white/[0.03] p-3.5 flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-1 min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-bold text-white">Link Musique → QLC+ 5</span>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-xs font-bold text-white">Link Musique → Auto-DJ Brain</span>
                 <span
                   className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold border ${
                     !status.enabled
                       ? 'bg-white/5 border-white/15 text-zinc-400'
-                      : status.connected
+                      : status.connected && status.qlcConnected !== false
                         ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200'
                         : 'bg-amber-500/20 border-amber-400/45 text-amber-200'
                   }`}
@@ -181,20 +183,32 @@ export function QlcLinkModal({
                   <span>
                     {!status.enabled
                       ? 'Unlinked'
-                      : status.connected
-                        ? `Connected (${status.host}:${status.wsPort})`
-                        : `Waiting QLC+ (${status.host}:${status.wsPort})`}
+                      : status.connected && status.qlcConnected !== false
+                        ? `Linked (${status.host}:${status.wsPort} • QLC+ Live)`
+                        : status.connected
+                          ? 'Brain Linked (QLC+ Waiting)'
+                          : `Waiting Brain (${status.host}:${status.wsPort})`}
                   </span>
                 </span>
               </div>
               <p className="text-[11px] text-zinc-400">
                 {usingFftTelemetry || audioBridgeActive
-                  ? 'Live Audio Bridge FFT active — real-time bass, beat & drop tracking.'
-                  : 'Playback-clock sync active. Start Audio Output Bridge for live song FFT beats.'}
+                  ? 'Streaming live Audio Bridge FFT beats & drops into Auto-DJ Light Brain.'
+                  : 'Syncing playback state, BPM & crossfades with Auto-DJ Light Brain.'}
               </p>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
+              <a
+                href={`http://${status.host}:${status.wsPort}/`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 rounded-xl bg-violet-500/20 hover:bg-violet-500/30 border border-violet-400/40 px-2.5 py-1.5 text-[11px] font-semibold text-violet-100"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Open Light Brain</span>
+              </a>
+
               {!audioBridgeActive && (
                 <button
                   type="button"
@@ -224,15 +238,15 @@ export function QlcLinkModal({
             </div>
           </div>
 
-          {/* Custom QLC+ Host / Port Linker (handles custom or changing WebSocket ports) */}
+          {/* Custom Auto-DJ Light Brain Host / Port Linker */}
           <div className="rounded-xl border border-white/12 bg-black/45 p-3.5 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-xs font-bold text-white">
                 <Link2 className="w-3.5 h-3.5 text-sky-400" />
-                <span>QLC+ WebSocket Address &amp; Port</span>
+                <span>QLC+ Auto-DJ Light Brain Address</span>
               </div>
               <span className="font-mono text-[10px] text-zinc-400">
-                ws://{status.host}:{status.wsPort}/qlcplusWS
+                http://{status.host}:{status.wsPort}
               </span>
             </div>
 
@@ -244,8 +258,8 @@ export function QlcLinkModal({
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') applyConnectionTarget();
                 }}
-                placeholder="127.0.0.1 or ws://127.0.0.1:9999"
-                aria-label="QLC+ host or WebSocket URL"
+                placeholder="127.0.0.1 or http://127.0.0.1:8888"
+                aria-label="Auto-DJ Light Brain host or URL"
                 className="flex-1 min-w-[160px] rounded-lg bg-white/[0.05] border border-white/15 px-2.5 py-1.5 text-xs font-mono text-white placeholder:text-zinc-500 focus:outline-none focus:border-sky-400"
               />
               <div className="flex items-center gap-1">
@@ -259,7 +273,7 @@ export function QlcLinkModal({
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') applyConnectionTarget();
                   }}
-                  aria-label="QLC+ WebSocket port"
+                  aria-label="Auto-DJ Light Brain port"
                   className="w-20 rounded-lg bg-white/[0.05] border border-white/15 px-2 py-1.5 text-xs font-mono text-white focus:outline-none focus:border-sky-400"
                 />
               </div>
@@ -274,7 +288,7 @@ export function QlcLinkModal({
                 type="button"
                 disabled={detectingQlc}
                 onClick={() => void onAutoDetect()}
-                title="Scan 127.0.0.1 and localhost (9999, 9998, 8080, 999) for running QLC+ 5 Web VC"
+                title="Scan 127.0.0.1 and localhost (8888, 8889) for running QLC+ Auto-DJ Light Brain"
                 className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 px-2.5 py-1.5 text-xs font-bold text-emerald-100 cursor-pointer disabled:opacity-50"
               >
                 <Search className="w-3.5 h-3.5" />
@@ -284,8 +298,8 @@ export function QlcLinkModal({
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[10px] text-zinc-500">Quick ports:</span>
-                {[9999, 9998, 8080, 999].map((presetPort) => (
+                <span className="text-[10px] text-zinc-500">Brain port:</span>
+                {[8888, 8889].map((presetPort) => (
                   <button
                     key={presetPort}
                     type="button"
@@ -296,7 +310,7 @@ export function QlcLinkModal({
                         : 'bg-white/[0.04] hover:bg-white/10 border-white/10 text-zinc-300'
                     }`}
                   >
-                    :{presetPort}
+                    :{presetPort} {presetPort === 8888 ? '(Default)' : ''}
                   </button>
                 ))}
               </div>
@@ -306,7 +320,7 @@ export function QlcLinkModal({
                 className="inline-flex items-center gap-1 text-[11px] text-sky-300 hover:text-sky-200 cursor-pointer"
               >
                 <HelpCircle className="w-3.5 h-3.5" />
-                <span>{showGuide ? 'Hide Guide' : 'How it Works & Setup'}</span>
+                <span>{showGuide ? 'Hide Guide' : 'Who Controls What & Setup'}</span>
               </button>
             </div>
 
@@ -319,39 +333,34 @@ export function QlcLinkModal({
                   onClick={() => void onAutoDetect()}
                   className="rounded-md bg-white/10 hover:bg-white/20 border border-white/20 px-2 py-1 text-[10px] font-bold text-white cursor-pointer shrink-0"
                 >
-                  {detectingQlc ? 'Scanning...' : 'Find QLC+ Port'}
+                  {detectingQlc ? 'Scanning...' : 'Find Brain'}
                 </button>
               </div>
             )}
 
             {showGuide && (
               <div className="rounded-lg border border-sky-400/25 bg-sky-950/20 p-3 text-[11px] text-zinc-300 space-y-1.5 leading-relaxed">
-                <div className="font-bold text-white">How QLC+ Light Link Works</div>
+                <div className="font-bold text-white">Who Controls the Lights?</div>
                 <p>
-                  Musique reads real-time bass, kick beats, drops, and BPM from your playing track
-                  (via <strong>Audio Bridge FFT</strong> for exact waveform beats, or the built-in{' '}
-                  <strong>Playback Clock</strong>) and sends widget triggers directly to QLC+ over{' '}
-                  <code className="text-sky-200">ws://host:port/qlcplusWS</code>.
+                  <strong>QLC+ Auto-DJ Light Brain (http://127.0.0.1:8888)</strong> is the{' '}
+                  <strong>Main Controller</strong> connected to QLC+ 5 — use it for Par colors,
+                  Mover rotations, Keyboard keys (1–9, Q–C), Audio sources &amp; Sensitivity.{' '}
+                  <strong>Musique</strong> simply links into it to send instant Play/Pause blackout,
+                  Crossfade drops, BPM, Beats &amp; Sync offset so they never fight each other.
                 </p>
-                <div className="font-bold text-white pt-1">How to Use &amp; Fix Changing Ports</div>
+                <div className="font-bold text-white pt-1">How to Use</div>
                 <ol className="list-decimal list-inside space-y-1 text-zinc-300">
                   <li>
-                    Start <strong>QLC+</strong> with Web Access enabled (default is port{' '}
-                    <code className="text-sky-200">9999</code>, or lock it with{' '}
-                    <code className="text-sky-200">--web --web-port 9999</code>).
+                    Keep <strong>QLC+ Auto-DJ Light Brain</strong> running at{' '}
+                    <code className="text-sky-200">http://127.0.0.1:8888</code> (connected to QLC+ 5 on 9999).
                   </li>
                   <li>
-                    If QLC+ opens on a different port, enter that port (or paste the{' '}
-                    <code className="text-sky-200">ws://...</code> / <code className="text-sky-200">http://127.0.0.1:PORT</code>{' '}
-                    address) above and click <strong>Apply &amp; Link</strong>.
+                    Click <strong>Enable Link</strong> (or <strong>Auto-Detect</strong>) above; allow{' '}
+                    <strong>Local Network Access</strong> if Chrome/Edge asks on Vercel.
                   </li>
                   <li>
-                    If Chrome/Edge on Vercel prompts for <strong>Local Network Access</strong>, click{' '}
-                    <strong>Allow</strong>.
-                  </li>
-                  <li>
-                    Adjust <strong>Sync Delay Compensation</strong> (<code className="text-sky-200">-400ms</code> to{' '}
-                    <code className="text-sky-200">+400ms</code>) if Bluetooth/speakers lag behind or ahead of DMX lights.
+                    Click <strong>Open Light Brain</strong> to control scenes, strobes, and colors from{' '}
+                    <code className="text-sky-200">127.0.0.1:8888</code>.
                   </li>
                 </ol>
               </div>

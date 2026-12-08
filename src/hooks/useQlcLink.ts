@@ -11,6 +11,7 @@ export interface QlcStatusSnapshot {
   canControlLocalQlc: boolean;
   enabled: boolean;
   connected: boolean;
+  qlcConnected?: boolean;
   host: string;
   wsPort: number;
   oscPort: number;
@@ -41,7 +42,7 @@ interface SavedQlcPrefs {
   manualBpm?: number;
 }
 
-const QLC_PREFS_KEY = 'musique.qlc.prefs.v1';
+const QLC_PREFS_KEY = 'musique.qlc.brain.v2';
 
 function loadSavedQlcPrefs(): SavedQlcPrefs {
   try {
@@ -64,8 +65,9 @@ const DEFAULT_STATUS: QlcStatusSnapshot = {
   canControlLocalQlc: true,
   enabled: false,
   connected: false,
+  qlcConnected: false,
   host: '127.0.0.1',
-  wsPort: 9999,
+  wsPort: 8888,
   oscPort: 7701,
   syncOffsetMs: 0,
   autoStrobe: true,
@@ -76,7 +78,7 @@ const DEFAULT_STATUS: QlcStatusSnapshot = {
   activeMode: 'GROOVE',
   activePar: 'CYBER',
   activeMover: 'FIG8',
-  bpm: 124,
+  bpm: 120,
   beatCount: 0,
   lastError: null,
 };
