@@ -3344,6 +3344,7 @@ export function App() {
         manualBpm={qlcLink.manualBpm}
         usingFftTelemetry={qlcLink.usingFftTelemetry}
         audioBridgeActive={audioDevices.audioBridgeActive}
+        isDirectBrowserWs={qlcLink.isDirectBrowserWs}
         onUpdateConfig={qlcLink.updateConfig}
         onTapBpm={qlcLink.tapBpm}
         onChangeManualBpm={qlcLink.setTempoBpm}

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MusiqueSyncBus, createSyncSenderId } from '../utils/sync.js';
+import { QlcBrowserDirectClient } from '../utils/qlcBrowserClient.js';
 
 export type QlcEnergyMode = 'AUTO' | 'CHILL' | 'GROOVE' | 'WAVE' | 'FIRE' | 'DROP' | 'SPEECH';
 export type QlcParMode = 'CYBER' | 'FIRE' | 'RAINBOW' | 'BOUNCE' | 'WAVE' | 'CHILL' | 'OFF';
@@ -100,17 +101,49 @@ export function useQlcLink(opts: {
       : 124
   );
   const [usingFftTelemetry, setUsingFftTelemetry] = useState(false);
+  const [isDirectBrowserWs, setIsDirectBrowserWs] = useState(false);
 
   const lastFftAtRef = useRef<number>(0);
   const tapTimesRef = useRef<number[]>([]);
+  const directClientRef = useRef<QlcBrowserDirectClient | null>(null);
+  const useDirectBrowserRef = useRef(false);
   const playbackRef = useRef({ isPlaying, currentTime, isCrossfading, audioBridgeActive });
   playbackRef.current = { isPlaying, currentTime, isCrossfading, audioBridgeActive };
 
   const statusRef = useRef(status);
   statusRef.current = status;
 
+  const activateDirectBrowserClient = useCallback((prefs?: SavedQlcPrefs) => {
+    if (!directClientRef.current) {
+      directClientRef.current = new QlcBrowserDirectClient((next) => {
+        setStatus(next);
+      });
+    }
+    useDirectBrowserRef.current = true;
+    setIsDirectBrowserWs(true);
+
+    const p = prefs ?? savedPrefs.current;
+    const configured = directClientRef.current.configure({
+      enabled: Boolean(p.enabled),
+      ...(typeof p.host === 'string' ? { host: p.host } : {}),
+      ...(typeof p.wsPort === 'number' ? { wsPort: p.wsPort } : {}),
+      ...(typeof p.oscPort === 'number' ? { oscPort: p.oscPort } : {}),
+      ...(typeof p.syncOffsetMs === 'number' ? { syncOffsetMs: p.syncOffsetMs } : {}),
+      ...(typeof p.autoStrobe === 'boolean' ? { autoStrobe: p.autoStrobe } : {}),
+      ...(typeof p.autoBlackout === 'boolean' ? { autoBlackout: p.autoBlackout } : {}),
+      ...(typeof p.randomVariety === 'boolean' ? { randomVariety: p.randomVariety } : {}),
+      ...(typeof p.lockFullAuto === 'boolean' ? { lockFullAuto: p.lockFullAuto } : {}),
+    });
+    setStatus(configured);
+    return configured;
+  }, []);
+
   const postTelemetry = useCallback((payload: Record<string, unknown>) => {
     if (!statusRef.current.enabled || !statusRef.current.canControlLocalQlc) return;
+    if (useDirectBrowserRef.current && directClientRef.current) {
+      directClientRef.current.ingestTelemetry(payload);
+      return;
+    }
     void fetch('/api/qlc/telemetry', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -144,6 +177,12 @@ export function useQlcLink(opts: {
     savedPrefs.current = nextPrefs;
     saveQlcPrefs(nextPrefs);
 
+    if (useDirectBrowserRef.current && directClientRef.current) {
+      const next = directClientRef.current.configure(patch);
+      setStatus(next);
+      return next;
+    }
+
     try {
       const res = await fetch('/api/qlc/config', {
         method: 'POST',
@@ -152,6 +191,9 @@ export function useQlcLink(opts: {
       });
       if (res.ok) {
         const next = (await res.json()) as QlcStatusSnapshot;
+        if (!next.canControlLocalQlc) {
+          return activateDirectBrowserClient(nextPrefs);
+        }
         setStatus(next);
         return next;
       }
@@ -159,38 +201,47 @@ export function useQlcLink(opts: {
       // Ignore network errors
     }
     return statusRef.current;
-  }, []);
+  }, [activateDirectBrowserClient]);
 
-  // Sync saved preferences to server on initial mount
+  // Sync saved preferences to server (or browser-direct WebSocket on Vercel) on initial mount
   useEffect(() => {
     let active = true;
     (async () => {
       try {
         const p = savedPrefs.current;
-        if (Object.keys(p).length > 0) {
-          const res = await fetch('/api/qlc/config', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              enabled: Boolean(p.enabled),
-              host: p.host,
-              wsPort: p.wsPort,
-              oscPort: p.oscPort,
-              syncOffsetMs: p.syncOffsetMs,
-              autoStrobe: p.autoStrobe,
-              autoBlackout: p.autoBlackout,
-              randomVariety: p.randomVariety,
-              lockFullAuto: p.lockFullAuto,
-            }),
-          });
-          if (active && res.ok) {
-            setStatus((await res.json()) as QlcStatusSnapshot);
+        const statusRes = await fetch('/api/qlc/status');
+        if (!active) return;
+
+        if (statusRes.ok) {
+          const initialStatus = (await statusRes.json()) as QlcStatusSnapshot;
+          if (!initialStatus.canControlLocalQlc) {
+            activateDirectBrowserClient(p);
             return;
           }
-        }
-        const statusRes = await fetch('/api/qlc/status');
-        if (active && statusRes.ok) {
-          setStatus((await statusRes.json()) as QlcStatusSnapshot);
+
+          if (Object.keys(p).length > 0) {
+            const res = await fetch('/api/qlc/config', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                enabled: Boolean(p.enabled),
+                host: p.host,
+                wsPort: p.wsPort,
+                oscPort: p.oscPort,
+                syncOffsetMs: p.syncOffsetMs,
+                autoStrobe: p.autoStrobe,
+                autoBlackout: p.autoBlackout,
+                randomVariety: p.randomVariety,
+                lockFullAuto: p.lockFullAuto,
+              }),
+            });
+            if (active && res.ok) {
+              setStatus((await res.json()) as QlcStatusSnapshot);
+              return;
+            }
+          }
+
+          setStatus(initialStatus);
         }
       } catch {
         // Ignore offline/serverless init
@@ -198,12 +249,15 @@ export function useQlcLink(opts: {
     })();
     return () => {
       active = false;
+      directClientRef.current?.dispose();
+      directClientRef.current = null;
+      useDirectBrowserRef.current = false;
     };
-  }, []);
+  }, [activateDirectBrowserClient]);
 
-  // Poll QLC+ connection status smoothly while link is enabled
+  // Poll QLC+ connection status smoothly while link is enabled (local Node bridge only)
   useEffect(() => {
-    if (!status.enabled) return;
+    if (!status.enabled || isDirectBrowserWs) return;
     const timer = window.setInterval(async () => {
       try {
         const res = await fetch('/api/qlc/status');
@@ -215,7 +269,7 @@ export function useQlcLink(opts: {
       }
     }, 2500);
     return () => window.clearInterval(timer);
-  }, [status.enabled]);
+  }, [status.enabled, isDirectBrowserWs]);
 
   // Listen for zero-delay FFT audio telemetry from AudioBridgeView over BroadcastChannel
   useEffect(() => {
@@ -331,6 +385,7 @@ export function useQlcLink(opts: {
     status,
     manualBpm,
     usingFftTelemetry,
+    isDirectBrowserWs,
     updateConfig,
     setTempoBpm,
     tapBpm,

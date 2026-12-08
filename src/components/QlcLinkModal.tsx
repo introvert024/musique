@@ -25,6 +25,7 @@ interface QlcLinkModalProps {
   manualBpm: number;
   usingFftTelemetry: boolean;
   audioBridgeActive: boolean;
+  isDirectBrowserWs?: boolean;
   onUpdateConfig: (patch: Record<string, unknown>) => Promise<QlcStatusSnapshot>;
   onTapBpm: () => void;
   onChangeManualBpm: (bpm: number) => void;
@@ -81,6 +82,7 @@ export function QlcLinkModal({
   manualBpm,
   usingFftTelemetry,
   audioBridgeActive,
+  isDirectBrowserWs = false,
   onUpdateConfig,
   onTapBpm,
   onChangeManualBpm,
@@ -130,11 +132,24 @@ export function QlcLinkModal({
         </div>
 
         <div className="p-5 space-y-4 max-h-[82vh] overflow-y-auto">
-          {!status.canControlLocalQlc && (
-            <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
-              QLC+ WebSocket/OSC runs locally on your laptop. Open Musique on{' '}
-              <code className="text-white">http://localhost:3001</code> to link directly with QLC+ 5.
+          {isDirectBrowserWs ? (
+            <div className="rounded-xl border border-sky-400/35 bg-sky-500/10 px-3.5 py-2.5 text-xs text-sky-100 leading-relaxed">
+              <strong className="text-white">Browser-Direct QLC+ Mode (Vercel → Laptop):</strong>{' '}
+              Musique connects straight from your browser to{' '}
+              <code className="text-sky-200">
+                ws://{status.host}:{status.wsPort}/qlcplusWS
+              </code>{' '}
+              on your laptop. Keep QLC+ 5 Web VC open locally, and click{' '}
+              <strong className="text-white">Allow</strong> if Chrome/Edge asks for Local Network
+              access.
             </div>
+          ) : (
+            !status.canControlLocalQlc && (
+              <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
+                QLC+ WebSocket/OSC runs locally on your laptop. Open Musique on{' '}
+                <code className="text-white">http://localhost:3001</code> to link directly with QLC+ 5.
+              </div>
+            )
           )}
 
           {/* Master Link Toggle & Connection Status */}
